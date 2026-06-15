@@ -927,8 +927,7 @@ virtual-try-on.vto-mobile .auto-match-notification {
 
 /* ── Single-product view: hide all controls for a clean preview ── */
 .mobile-layout-single-product .mobile-auto-match-btn,
-.mobile-layout-single-product .controls-panel,
-.mobile-layout-single-product .shadow-warning-overlay {
+.mobile-layout-single-product .controls-panel {
   display: none !important;
 }
 
@@ -941,7 +940,6 @@ virtual-try-on.vto-mobile .auto-match-notification {
 }
 
 .desktop-layout-single-product .desktop-dock,
-.desktop-layout-single-product .desktop-shadow-warning,
 .desktop-layout-single-product .desktop-settings-overlay,
 .desktop-layout-single-product .desktop-color-picker-overlay,
 .desktop-layout-single-product .foundation-tones-overlay {

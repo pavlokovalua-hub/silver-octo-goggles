@@ -1844,6 +1844,11 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
         <div className={`mobile-layout${isSingleProductView ? ' mobile-layout-single-product' : ''}`}>
           <div className="video-area" />
 
+          {/* Low-light warning — always visible (also in single product mode) */}
+          {lowLightWarning && (
+            <div className="shadow-warning shadow-warning-overlay"><span>⚠</span> Poor lighting — add more light for accurate shade matching</div>
+          )}
+
           {!isSingleProductView && (
             <>
               {/* ✨ Auto Match Foundation (mobile circular button) */}
@@ -1870,9 +1875,6 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
                 )}
               </button>
 
-              {lowLightWarning && (
-                <div className="shadow-warning shadow-warning-overlay"><span>⚠</span> Poor lighting — add more light for accurate shade matching</div>
-              )}
               <div className="controls-panel">
 
                 <div className="color-buttons">
@@ -1931,14 +1933,15 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
             <div className={`desktop-video-area ${showSideLighting ? 'has-lighting' : ''}`} />
           </div>
 
+          {/* Low-light warning — always visible (also in single product mode) */}
+          {lowLightWarning && (
+            <div className="desktop-shadow-warning">
+              <span>⚠️</span> Poor lighting — add more light for accurate shade matching
+            </div>
+          )}
+
           {!isSingleProductView && (
             <>
-              {/* Shadow warning */}
-              {lowLightWarning && (
-                <div className="desktop-shadow-warning">
-                  <span>⚠️</span> Poor lighting — add more light for accurate shade matching
-                </div>
-              )}
 
               {/* ===== macOS-style Dock ===== */}
               <div className="desktop-dock">
