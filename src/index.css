@@ -97,6 +97,32 @@ video, canvas {
   filter: grayscale(0.5);
 }
 
+/* ===== MOBILE SHARE BUTTON (circular, below auto-match) ===== */
+.mobile-share-btn {
+  position: absolute;
+  top: 76px;
+  right: 16px;
+  z-index: 15;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 191, 255, 0.4);
+  background: rgba(30, 30, 45, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4), 0 0 15px rgba(0, 191, 255, 0.1);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-share-btn:active {
+  transform: scale(0.9);
+}
+
 @media (max-width: 1023px) {
 
   html, body {
@@ -581,6 +607,17 @@ video, canvas {
   }
 
   .dock-icon-settings svg {
+    width: 26px;
+    height: 26px;
+    color: rgba(255, 255, 255, 0.8);
+  }
+
+  .dock-icon-share {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+
+  .dock-icon-share svg {
     width: 26px;
     height: 26px;
     color: rgba(255, 255, 255, 0.8);

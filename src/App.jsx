@@ -1206,6 +1206,123 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
     }
   }
 
+  /**
+   * ── Take screenshot with Polaroid frame and share natively ──
+   * 1. Captures the current canvas (with makeup applied)
+   * 2. Draws it on a new canvas with a Polaroid-style white frame + shadow
+   * 3. Uses the Web Share API (navigator.share) to share the image natively
+   * 4. Falls back to downloading if share is not available
+   */
+  const takeScreenshotAndShare = async () => {
+    const srcCanvas = canvasRef.current;
+    if (!srcCanvas) return;
+
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
+
+    // Padding: 24px on each side, extra 40px at bottom for Polaroid look
+    const padX = 24;
+    const padY = 24;
+    const bottomPad = 40;
+
+    const frameW = w + padX * 2;
+    const frameH = h + padY * 2 + bottomPad;
+
+    const frameCanvas = document.createElement('canvas');
+    frameCanvas.width = frameW;
+    frameCanvas.height = frameH;
+    const ctx = frameCanvas.getContext('2d');
+
+    // 1. White Polaroid background with rounded corners
+    const radius = 6;
+    ctx.beginPath();
+    ctx.moveTo(radius, 0);
+    ctx.lineTo(frameW - radius, 0);
+    ctx.quadraticCurveTo(frameW, 0, frameW, radius);
+    ctx.lineTo(frameW, frameH - radius);
+    ctx.quadraticCurveTo(frameW, frameH, frameW - radius, frameH);
+    ctx.lineTo(radius, frameH);
+    ctx.quadraticCurveTo(0, frameH, 0, frameH - radius);
+    ctx.lineTo(0, radius);
+    ctx.quadraticCurveTo(0, 0, radius, 0);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+
+    // 2. Draw the original canvas content in the center
+    ctx.drawImage(srcCanvas, padX, padY, w, h);
+
+    // 3. Subtle shadow at the bottom of the image area (Polaroid-style)
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.03)';
+    ctx.fillRect(padX, padY + h - 4, w, 4);
+
+    // 4. Drop shadow on the whole card
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.25)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 4;
+    ctx.strokeStyle = 'transparent';
+    ctx.lineWidth = 0;
+    ctx.beginPath();
+    ctx.moveTo(radius, 0);
+    ctx.lineTo(frameW - radius, 0);
+    ctx.quadraticCurveTo(frameW, 0, frameW, radius);
+    ctx.lineTo(frameW, frameH - radius);
+    ctx.quadraticCurveTo(frameW, frameH, frameW - radius, frameH);
+    ctx.lineTo(radius, frameH);
+    ctx.quadraticCurveTo(0, frameH, 0, frameH - radius);
+    ctx.lineTo(0, radius);
+    ctx.quadraticCurveTo(0, 0, radius, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Convert to blob and share
+    try {
+      const blob = await new Promise(resolve => frameCanvas.toBlob(resolve, 'image/png'));
+      if (!blob) {
+        // Fallback: download directly
+        const link = document.createElement('a');
+        link.download = 'virtual-try-on.png';
+        link.href = frameCanvas.toDataURL('image/png');
+        link.click();
+        return;
+      }
+
+      const file = new File([blob], 'virtual-try-on.png', { type: 'image/png' });
+
+      // Try native Web Share API (works on mobile — opens system share sheet)
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: 'My Virtual Makeup Try-On',
+          text: 'Check out my virtual makeup look! ✨',
+          files: [file],
+        });
+      } else if (navigator.share) {
+        // Fallback for browsers that support share but not files
+        await navigator.share({
+          title: 'My Virtual Makeup Try-On',
+          text: 'Check out my virtual makeup look! ✨',
+        });
+      } else {
+        // Final fallback: download the image
+        const link = document.createElement('a');
+        link.download = 'virtual-try-on.png';
+        link.href = frameCanvas.toDataURL('image/png');
+        link.click();
+      }
+    } catch (err) {
+      // If user cancels the share dialog, do nothing
+      if (err.name !== 'AbortError') {
+        console.error('Share failed:', err);
+        // Fallback to download
+        const link = document.createElement('a');
+        link.download = 'virtual-try-on.png';
+        link.href = frameCanvas.toDataURL('image/png');
+        link.click();
+      }
+    }
+  };
+
   const takeScreenshot = () => {
     const link = document.createElement('a');
     link.download = 'virtual-try-on.png';
@@ -1875,6 +1992,21 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
                 )}
               </button>
 
+              {/* 📤 Share screenshot button (mobile circular button below auto-match) */}
+              <button
+                className="mobile-share-btn"
+                onClick={takeScreenshotAndShare}
+                aria-label="Take screenshot and share"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 22, height: 22, color: 'rgba(255,255,255,0.85)' }}>
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
+              </button>
+
               <div className="controls-panel">
 
                 <div className="color-buttons">
@@ -2016,6 +2148,21 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
                   </div>
                   <div className={`dock-icon-indicator ${showDesktopSettings ? 'active-indicator' : ''}`} style={{ backgroundColor: showDesktopSettings ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.2)' }} />
                   <span className="dock-label">Settings</span>
+                </div>
+
+                {/* 8. 📤 Share screenshot */}
+                <div className="dock-item" onClick={takeScreenshotAndShare}>
+                  <div className="dock-icon dock-icon-share">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: 26, height: 26, color: 'rgba(255,255,255,0.7)' }}>
+                      <circle cx="18" cy="5" r="3" />
+                      <circle cx="6" cy="12" r="3" />
+                      <circle cx="18" cy="19" r="3" />
+                      <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                      <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                    </svg>
+                  </div>
+                  <div className="dock-icon-indicator" style={{ backgroundColor: 'rgba(0,191,255,0.4)' }} />
+                  <span className="dock-label">Share</span>
                 </div>
               </div>
 
