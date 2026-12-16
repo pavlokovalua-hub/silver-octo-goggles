@@ -181,30 +181,29 @@ The quickest way is to embed the standalone app via an `<iframe>`. You can contr
 
 #### Communication via `postMessage`
 
-You can send configuration to the iframe and receive events from it:
+The standalone app answers the parent page when it is embedded in an iframe (see
+[section 4](#4-iframe-communication-postmessage--built-in) for the full payload reference):
 
 ```javascript
 const iframe = document.querySelector('iframe');
 
-// Send configuration to the iframe
+// Send configuration to the iframe (dataset SKUs and/or raw colours)
 iframe.contentWindow.postMessage({
   type: 'configure',
   payload: {
-    foundationColor: '#f3cfb3',
-    lipColor: '#BD2846',
+    foundationSku: '212-66160',
+    lipstickSku: '212-12703',
+    blushSku: '212-15505',
     showFoundation: true,
     showLip: true,
-    showBlush: false,
+    showBlush: true,
   }
 }, '*');
 
-// Listen for events from the iframe
+// Listen for state changes coming from the iframe
 window.addEventListener('message', (event) => {
   if (event.data?.type === 'tryon:stateChange') {
     console.log('Makeup state changed:', event.data.payload);
-  }
-  if (event.data?.type === 'tryon:screenshot') {
-    console.log('Screenshot taken:', event.data.payload.dataUrl);
   }
 });
 ```
@@ -378,6 +377,97 @@ The output will be in `dist/virtual-try-on.js` — a single self-contained scrip
 - Requires a build step (but already part of your workflow)
 - The script is self-contained (React is bundled inside) → larger file (~200–300 KB gzipped)
 
+#### Host feedback: events + element API
+
+Attributes set the **initial** selection from the outside. To know what the user changes **inside** the widget
+(tone picker, layer toggles, auto-match, sliders) the element reports its state back to the host page.
+
+Two DOM events are dispatched on the element (`bubbles: true`, `composed: true`, so `document.addEventListener`
+works too):
+
+| Event | When | `event.detail` |
+|---|---|---|
+| `tryon:ready` | once, right after the widget mounts | initial state snapshot |
+| `tryon:change` | every time the selection changes — user picks a tone, toggles a layer, runs auto-match, drags a slider (or the host calls `setState`) | new state snapshot |
+
+```html
+<virtual-try-on
+  id="tryon"
+  foundation-product-sku="212-66160"
+  blush-product-sku="212-15505"
+  lipstick-product-sku="212-12703"
+  lipliner-product-sku="212-519050"
+></virtual-try-on>
+
+<script>
+  const el = document.getElementById('tryon');
+
+  el.addEventListener('tryon:ready', (e) => console.log('initial state', e.detail));
+
+  el.addEventListener('tryon:change', (e) => {
+    // the user changed something inside the widget
+    const s = e.detail;
+    console.log('foundation:', s.foundation.sku, s.foundation.color, s.foundation.visible);
+    console.log('blush:', s.blush.sku, 'lipstick:', s.lipstick.sku, 'liner:', s.lipliner.sku);
+    console.log('mode:', s.mode, 'last auto-match:', s.autoMatch);
+  });
+</script>
+```
+
+**State snapshot (`event.detail`, also `el.getState()` / `el.state`)**
+
+```jsonc
+{
+  "mode": "full",                 // "full" | "single" (single = recomended-foundation-sku preview)
+  "foundation": { "sku": "212-66015", "color": "#d9ae8a", "visible": true, "opacity": 0.39, "matte": 0.46 },
+  "blush":      { "sku": "212-15505", "color": "#f99ab4", "visible": true },
+  "lipstick":   { "sku": "212-12703", "color": "#…", "visible": true },
+  "lipliner":   { "sku": "212-519050", "color": "#…", "visible": true },
+  "lipGloss":   { "color": "#310606", "visible": false, "opacity": 0.19 },  // gloss has no dataset SKUs
+  "skinSmoothing": { "enabled": true, "strength": 0.32 },
+  "eyeBrightness": 0.05,
+  "autoMatch": { "sku": "212-66160", "hex": "#a17c62", "number": "160" }    // last auto-match, or null
+}
+```
+
+- `sku` is the **dataset SKU** of the currently selected colour — `null` when the user picked a custom colour
+  from the colour input or disabled the layer.
+- `color` is the current hex colour (`null` when the layer was cleared with the “disable” button).
+- `visible` is the layer on/off state (layer checkboxes, dock indicators, disable button, `setState`).
+- `autoMatch` keeps the **last** auto-match result (it does not clear when a tone is picked manually afterwards).
+
+**Reading and changing the selection from the host**
+
+```javascript
+const el = document.querySelector('virtual-try-on');
+
+el.getState();                        // latest snapshot (same object as the last event detail)
+el.state;                             // alias for getState()
+
+el.setFoundationSku('212-66160');     // pick a dataset tone (see the SKU tables above)
+el.setBlushSku('212-15505');
+el.setLipstickSku('212-12703');
+el.setLiplinerSku('212-519050');
+
+// partial patch — any subset of the snapshot fields
+el.setState({
+  foundation: { sku: '212-66015', opacity: 0.5, matte: 0.4 },
+  blush: { visible: false },
+  lipGloss: { visible: true, opacity: 0.4 },
+});
+```
+
+- `setState(patch)` returns `true` when the widget is mounted and accepted the patch — the widget updates and
+  emits `tryon:change` with the new snapshot. Before the widget is ready it returns `false`: wait for `tryon:ready`.
+- Only listed fields change: `{ foundation: { sku } }` does not touch visibility or the other layers.
+- Attributes are still read only once, on connect — re-mount the element to change the *initial* SKUs.
+  `setState()` / `set*Sku()` change the selection of an already mounted widget without re-mounting.
+- Every change made by `setState()` is echoed back through `tryon:change`, so the host stays in sync even
+  when several host components drive the same widget.
+
+> `example-integration.html` contains a **Host feedback** panel that listens to `tryon:ready` / `tryon:change`
+> and shows the live SKUs, layer visibility and mode — with host-side buttons that call `el.setState(...)`.
+
 #### Optional: Externalize React for a smaller bundle
 
 If the host page already uses React, you can exclude it from the bundle:
@@ -461,48 +551,57 @@ Build with Vite library mode pointing to `src/embed.jsx`, then use:
 
 ---
 
-### 4. Extending `postMessage` API (for iframe embed)
+### 4. iframe communication (`postMessage`) — built in
 
-To make the iframe approach more interactive, extend the `App.jsx` to listen for and respond to `postMessage` events. Add this at the end of the `useEffect` in `App.jsx`:
+When the app runs inside an `<iframe>`, `src/App.jsx` talks to the parent page out of the box — the same state
+snapshot that the `<virtual-try-on>` element exposes is posted on every selection change.
 
-```javascript
-// Listen for configuration messages from the parent page
-const handleMessage = (event) => {
-  if (event.data?.type === 'configure') {
-    const { foundationColor, lipColor, showFoundation, showLip } = event.data.payload;
-    if (foundationColor) setFoundationColor(foundationColor);
-    if (lipColor) setLipColor(lipColor);
-    if (showFoundation !== undefined) setShowFoundation(showFoundation);
-    if (showLip !== undefined) setShowLip(showLip);
-  }
-};
-window.addEventListener('message', handleMessage);
-
-return () => {
-  window.removeEventListener('message', handleMessage);
-};
-```
-
-And to notify the parent of state changes, add this effect:
+**Parent → iframe** — change the selection:
 
 ```javascript
-useEffect(() => {
-  if (window.parent !== window) {
-    window.parent.postMessage({
-      type: 'tryon:stateChange',
-      payload: {
-        foundationColor,
-        lipColor,
-        blushColor,
-        showFoundation,
-        showLip,
-        showBlush,
-        showLipLiner,
-      }
-    }, '*');
+const iframe = document.querySelector('iframe');
+
+// flat "configure" payload (dataset SKUs and/or raw colours)
+iframe.contentWindow.postMessage({
+  type: 'configure',
+  payload: {
+    foundationSku: '212-66160',      // dataset SKU — wins over foundationColor when both are sent
+    foundationColor: '#f3cfb3',      // or a raw colour
+    lipColor: '#BD2846',
+    showFoundation: true,
+    showLip: true,
+    showBlush: false,
+    opacity: 0.45,
+    matte: 0.5,
   }
-}, [foundationColor, lipColor, blushColor, showFoundation, showLip, showBlush, showLipLiner]);
+}, '*');
+
+// or the same nested patch the custom element accepts
+iframe.contentWindow.postMessage({
+  type: 'setState',
+  payload: { blush: { sku: '212-15505', visible: true }, foundation: { opacity: 0.5 } }
+}, '*');
 ```
+
+`configure` keys: `foundationSku | foundationColor | showFoundation | opacity | matte`,
+`blushSku | blushColor | showBlush`, `lipstickSku | lipColor | showLip`,
+`liplinerSku | lipLinerColor | showLipLiner`, `lipGlossColor | showGloss | lipGlossOpacity`,
+`skinSmooth | skinSmoothStrength`, `eyeBrightness`.
+
+**iframe → parent** — every change (and once on mount) is posted to the parent:
+
+```javascript
+window.addEventListener('message', (event) => {
+  if (event.data?.type === 'tryon:stateChange') {
+    // payload = same snapshot shape as the `tryon:change` element event detail
+    console.log('Makeup state changed:', event.data.payload);
+  }
+});
+```
+
+Old flat fields (`foundationColor`, `lipColor`, `blushColor`, …) are still accepted by `configure`; the snapshot
+payload replaces the earlier `{ foundationColor, lipColor, … }` shape with the richer
+`{ mode, foundation, blush, lipstick, lipliner, lipGloss, skinSmoothing, eyeBrightness, autoMatch }` object.
 
 ---
 

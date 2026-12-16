@@ -564,6 +564,205 @@
       transition: color 0.4s ease;
     }
 
+    /* ── Host feedback panel (tryon:ready / tryon:change) ── */
+    .bridge-section {
+      padding: 0 2rem 1rem;
+    }
+
+    .bridge-card {
+      max-width: 1050px;
+      margin: 0 auto;
+      padding: 1.5rem;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      transition: background 0.4s ease, border-color 0.4s ease;
+    }
+
+    .bridge-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .bridge-eyebrow {
+      font-size: 0.7rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #c084fc;
+      margin-bottom: 0.35rem;
+    }
+
+    .bridge-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .bridge-title code,
+    .bridge-hint code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85em;
+      padding: 0.1em 0.35em;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .bridge-mode {
+      flex-shrink: 0;
+      font-size: 0.7rem;
+      font-weight: 600;
+      padding: 0.3rem 0.75rem;
+      border-radius: 100px;
+      color: rgba(255, 255, 255, 0.7);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      white-space: nowrap;
+    }
+
+    .bridge-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .bridge-layer {
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      padding: 0.75rem;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .bridge-swatch {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      flex-shrink: 0;
+      transition: opacity 0.25s ease, background-color 0.25s ease;
+    }
+
+    .bridge-label {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: rgba(255, 255, 255, 0.4);
+    }
+
+    .bridge-sku {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+      color: rgba(255, 255, 255, 0.9);
+    }
+
+    .bridge-vis {
+      font-size: 0.68rem;
+      color: rgba(255, 255, 255, 0.35);
+    }
+
+    .bridge-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.9rem;
+    }
+
+    .bridge-actions button {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.45rem 0.8rem;
+      border-radius: 8px;
+      cursor: pointer;
+      color: rgba(255, 255, 255, 0.75);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      transition: background 0.2s, border-color 0.2s, color 0.2s;
+    }
+
+    .bridge-actions button:hover {
+      background: rgba(192, 132, 252, 0.15);
+      border-color: rgba(192, 132, 252, 0.35);
+      color: #fff;
+    }
+
+    .bridge-hint {
+      font-size: 0.72rem;
+      line-height: 1.6;
+      color: rgba(255, 255, 255, 0.35);
+    }
+
+    body.light-theme .bridge-card {
+      background: rgba(255, 255, 255, 0.75);
+      border-color: rgba(0, 0, 0, 0.07);
+    }
+
+    body.light-theme .bridge-eyebrow {
+      color: #3b82f6;
+    }
+
+    body.light-theme .bridge-mode {
+      color: rgba(0, 0, 0, 0.65);
+      background: rgba(0, 0, 0, 0.04);
+      border-color: rgba(0, 0, 0, 0.08);
+    }
+
+    body.light-theme .bridge-layer {
+      background: rgba(255, 255, 255, 0.8);
+      border-color: rgba(0, 0, 0, 0.06);
+    }
+
+    body.light-theme .bridge-swatch {
+      border-color: rgba(0, 0, 0, 0.2);
+    }
+
+    body.light-theme .bridge-label,
+    body.light-theme .bridge-vis {
+      color: rgba(0, 0, 0, 0.45);
+    }
+
+    body.light-theme .bridge-sku,
+    body.light-theme .bridge-title code,
+    body.light-theme .bridge-hint code {
+      color: #1d1d1f;
+    }
+
+    body.light-theme .bridge-title code,
+    body.light-theme .bridge-hint code {
+      background: rgba(0, 0, 0, 0.06);
+    }
+
+    body.light-theme .bridge-actions button {
+      color: rgba(0, 0, 0, 0.7);
+      background: rgba(0, 0, 0, 0.04);
+      border-color: rgba(0, 0, 0, 0.08);
+    }
+
+    body.light-theme .bridge-actions button:hover {
+      background: rgba(59, 130, 246, 0.12);
+      border-color: rgba(59, 130, 246, 0.3);
+      color: #1d1d1f;
+    }
+
+    body.light-theme .bridge-hint {
+      color: rgba(0, 0, 0, 0.45);
+    }
+
+    @media (max-width: 768px) {
+      .bridge-section {
+        padding: 0 1rem 1rem;
+      }
+      .bridge-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
     /* ── Mode Toggle (Default / Single Product) ── */
     .mode-toggle {
       display: flex;
@@ -1280,6 +1479,69 @@
       <p class="device-toggle-hint">Toggle to preview the mobile view</p>
     </section>
 
+    <!-- ===== Host feedback panel (tryon:ready / tryon:change) ===== -->
+    <section class="bridge-section" id="bridge-section" aria-label="Widget state reported to the host page">
+      <div class="bridge-card">
+        <div class="bridge-head">
+          <div>
+            <div class="bridge-eyebrow">Host feedback</div>
+            <h3 class="bridge-title">What the user picks inside <code>&lt;virtual-try-on&gt;</code></h3>
+          </div>
+          <span class="bridge-mode" id="bridge-mode">idle</span>
+        </div>
+
+        <div class="bridge-grid">
+          <div class="bridge-layer">
+            <span class="bridge-swatch" id="bridge-swatch-foundation" aria-hidden="true"></span>
+            <div>
+              <div class="bridge-label">Foundation</div>
+              <div class="bridge-sku" id="bridge-sku-foundation">—</div>
+              <div class="bridge-vis" id="bridge-vis-foundation"></div>
+            </div>
+          </div>
+          <div class="bridge-layer">
+            <span class="bridge-swatch" id="bridge-swatch-blush" aria-hidden="true"></span>
+            <div>
+              <div class="bridge-label">Blush</div>
+              <div class="bridge-sku" id="bridge-sku-blush">—</div>
+              <div class="bridge-vis" id="bridge-vis-blush"></div>
+            </div>
+          </div>
+          <div class="bridge-layer">
+            <span class="bridge-swatch" id="bridge-swatch-lipstick" aria-hidden="true"></span>
+            <div>
+              <div class="bridge-label">Lipstick</div>
+              <div class="bridge-sku" id="bridge-sku-lipstick">—</div>
+              <div class="bridge-vis" id="bridge-vis-lipstick"></div>
+            </div>
+          </div>
+          <div class="bridge-layer">
+            <span class="bridge-swatch" id="bridge-swatch-lipliner" aria-hidden="true"></span>
+            <div>
+              <div class="bridge-label">Lip Liner</div>
+              <div class="bridge-sku" id="bridge-sku-lipliner">—</div>
+              <div class="bridge-vis" id="bridge-vis-lipliner"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bridge-actions">
+          <button type="button" data-host-sku="foundation:212-66015">Host → Foundation 212-66015</button>
+          <button type="button" data-host-sku="foundation:212-66160">Host → Foundation 212-66160</button>
+          <button type="button" data-host-sku="blush:212-15505">Host → Blush 212-15505</button>
+          <button type="button" data-host-sku="lipstick:212-12703">Host → Lipstick 212-12703</button>
+          <button type="button" data-host-sku="lipliner:212-519050">Host → Liner 212-519050</button>
+        </div>
+
+        <p class="bridge-hint">
+          This panel is fed by the <code>tryon:ready</code> / <code>tryon:change</code> events the element dispatches
+          whenever the selection changes (tone picker, layer toggles, auto-match, sliders). The buttons above go the other
+          way: they call <code>el.setState({ layer: { sku } })</code> from the host page — the widget updates and answers
+          with another <code>tryon:change</code>.
+        </p>
+      </div>
+    </section>
+
     <!-- ===== Feature Badges Strip ===== -->
     <div class="features-strip" id="features-section">
       <div class="feature-item">
@@ -1441,6 +1703,11 @@
           el.setAttribute('recomended-foundation-sku', '212-66060');
         }
 
+        // Host feedback: subscribe before mounting so `tryon:ready` is not missed
+        if (typeof window.__attachTryOnBridge === 'function') {
+          window.__attachTryOnBridge(el);
+        }
+
         container.appendChild(el);
       }
 
@@ -1543,6 +1810,51 @@
       closeMobileMenu();
       document.getElementById('how-section').scrollIntoView({ behavior: 'smooth' });
     }
+  </script>
+
+  <!-- ===== Host feedback bridge (tryon:ready / tryon:change) ===== -->
+  <script>
+    (function () {
+      const LAYERS = ['foundation', 'blush', 'lipstick', 'lipliner'];
+      const $ = (id) => document.getElementById(id);
+
+      function renderTryOnState(state) {
+        if (!state) return;
+        const mode = $('bridge-mode');
+        if (mode) mode.textContent = state.mode === 'single' ? 'single product preview' : 'full experience';
+
+        LAYERS.forEach(function (layer) {
+          const info = state[layer] || {};
+          const skuEl = $('bridge-sku-' + layer);
+          const visEl = $('bridge-vis-' + layer);
+          const swatch = $('bridge-swatch-' + layer);
+          if (skuEl) skuEl.textContent = info.sku || (info.color ? info.color : '—');
+          if (visEl) visEl.textContent = info.visible ? 'visible' : 'hidden';
+          if (swatch) {
+            swatch.style.backgroundColor = info.color || 'transparent';
+            swatch.style.opacity = info.visible ? '1' : '0.25';
+          }
+        });
+      }
+
+      // Subscribe an element before it is mounted so `tryon:ready` is not missed.
+      window.__attachTryOnBridge = function (el) {
+        el.addEventListener('tryon:ready', function (e) { renderTryOnState(e.detail); });
+        el.addEventListener('tryon:change', function (e) { renderTryOnState(e.detail); });
+      };
+
+      // Host → widget: the demo buttons call el.setState({ layer: { sku } }).
+      document.querySelectorAll('[data-host-sku]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const parts = btn.getAttribute('data-host-sku').split(':');
+          const el = document.querySelector('#tryon-widget-container virtual-try-on');
+          if (!el || typeof el.setState !== 'function') return;
+          const patch = {};
+          patch[parts[0]] = { sku: parts[1], visible: true };
+          el.setState(patch);
+        });
+      });
+    })();
   </script>
 
 </body>

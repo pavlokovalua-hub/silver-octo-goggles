@@ -152,6 +152,111 @@ function computeToneZones(tones, targetSku) {
   return { safeZone, greenZone, unpredictableZone, selectedIndex: index };
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+//  Host bridge — feedback about what the user picks inside the widget.
+//  The same snapshot is sent to the embedding page via:
+//    • <virtual-try-on> events  `tryon:ready` / `tryon:change`  (detail = snapshot)
+//    • iframe postMessage       { type: 'tryon:stateChange', payload: snapshot }
+//  The host can change the state too with a partial "patch" (setState / configure).
+// ═══════════════════════════════════════════════════════════════════════
+
+// Map a colour back to its dataset SKU — null when the user picked a custom colour.
+function skuForColor(tones, color) {
+  if (!color) return null;
+  const needle = String(color).toLowerCase();
+  const found = tones.find(t => t.hex.toLowerCase() === needle);
+  return found ? found.sku : null;
+}
+
+function clamp01(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(1, n));
+}
+
+// Build the public state snapshot from the component's current selection.
+function buildTryOnState(s) {
+  return {
+    mode: s.mode, // 'full' | 'single' (single = recomended-foundation-sku preview)
+    foundation: {
+      sku: skuForColor(foundationTones, s.foundationColor),
+      color: s.foundationColor || null,
+      visible: s.showFoundation,
+      opacity: s.opacity,
+      matte: s.matte,
+    },
+    blush: {
+      sku: skuForColor(blushTones, s.blushColor),
+      color: s.blushColor || null,
+      visible: s.showBlush,
+    },
+    lipstick: {
+      sku: skuForColor(lipstickTones, s.lipColor),
+      color: s.lipColor || null,
+      visible: s.showLip,
+    },
+    lipliner: {
+      sku: skuForColor(liplinerTones, s.lipLinerColor),
+      color: s.lipLinerColor || null,
+      visible: s.showLipLiner,
+    },
+    lipGloss: {
+      color: s.lipGlossColor || null,
+      visible: s.showGloss,
+      opacity: s.lipGlossOpacity,
+    },
+    skinSmoothing: {
+      enabled: s.skinSmooth,
+      strength: s.skinSmoothStrength,
+    },
+    eyeBrightness: s.eyeBrightness,
+    autoMatch: s.autoMatchResult
+      ? { sku: s.autoMatchResult.sku, hex: s.autoMatchResult.hex, number: s.autoMatchResult.number }
+      : null,
+  };
+}
+
+// postMessage `configure` payload (flat, README-style) → host patch
+function patchFromConfigure(payload) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  const patch = {};
+
+  const layer = (colorKey, visibleKey, skuKey) => {
+    const out = {};
+    if (typeof p[skuKey] === 'string') out.sku = p[skuKey];
+    if (typeof p[colorKey] === 'string') out.color = p[colorKey];
+    if (typeof p[visibleKey] === 'boolean') out.visible = p[visibleKey];
+    return out;
+  };
+
+  const foundation = layer('foundationColor', 'showFoundation', 'foundationSku');
+  if (typeof p.opacity === 'number') foundation.opacity = clamp01(p.opacity);
+  if (typeof p.matte === 'number') foundation.matte = clamp01(p.matte);
+  if (Object.keys(foundation).length) patch.foundation = foundation;
+
+  const blush = layer('blushColor', 'showBlush', 'blushSku');
+  if (Object.keys(blush).length) patch.blush = blush;
+
+  const lipstick = layer('lipColor', 'showLip', 'lipstickSku');
+  if (Object.keys(lipstick).length) patch.lipstick = lipstick;
+
+  const lipliner = layer('lipLinerColor', 'showLipLiner', 'liplinerSku');
+  if (Object.keys(lipliner).length) patch.lipliner = lipliner;
+
+  const lipGloss = layer('lipGlossColor', 'showGloss');
+  if (typeof p.lipGlossOpacity === 'number') lipGloss.opacity = clamp01(p.lipGlossOpacity);
+  if (Object.keys(lipGloss).length) patch.lipGloss = lipGloss;
+
+  if (typeof p.skinSmooth === 'boolean' || typeof p.skinSmoothStrength === 'number') {
+    patch.skinSmoothing = {};
+    if (typeof p.skinSmooth === 'boolean') patch.skinSmoothing.enabled = p.skinSmooth;
+    if (typeof p.skinSmoothStrength === 'number') patch.skinSmoothing.strength = Math.max(0, Math.min(0.7, p.skinSmoothStrength));
+  }
+  if (typeof p.eyeBrightness === 'number') patch.eyeBrightness = Math.max(0, Math.min(0.1, p.eyeBrightness));
+
+  return patch;
+}
+
 // ─────── hex → RGB з кешем ───────
 const _hexRgbCache = new Map();
 function hexToRgb(hex) {
@@ -410,7 +515,15 @@ function getDefaultLiplinerColor(liplinerProductSku) {
 }
 
 // ────────── Основний компонент ──────────
-function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplinerProductSku, recomendedFoundationSku }) {
+function App({
+  foundationProductSku,
+  blushProductSku,
+  lipstickProductSku,
+  liplinerProductSku,
+  recomendedFoundationSku,
+  onStateChange, // host feedback: called with the state snapshot whenever the selection changes
+  onApi,         // host control: called once with { getState, setState }
+}) {
   // ───── Resolve recommended-foundation-sku ─────
   const recomendedSku = resolveRecomendedSku(recomendedFoundationSku);
   const isSingleProductView = !!recomendedSku;
@@ -689,6 +802,143 @@ function App({ foundationProductSku, blushProductSku, lipstickProductSku, liplin
     showFoundation, showBlush, showLip, showGloss, showLipLiner,
     skinSmooth, skinSmoothStrength, eyeBrightness,
   ]);
+
+  // ───── Host bridge · feedback ───────────────────────────────────────────
+  // Publishes the current selection to the embedding page whenever it changes
+  // (user picks a tone, toggles a layer, runs auto-match, moves a slider…):
+  //   React prop onStateChange(snapshot) → <virtual-try-on> `tryon:ready` / `tryon:change`
+  //   iframe embed                       → parent.postMessage({ type: 'tryon:stateChange', payload })
+  const hostState = {
+    mode: isSingleProductView ? 'single' : 'full',
+    foundationColor, opacity, matte,
+    lipColor, blushColor, lipGlossColor, lipGlossOpacity, lipLinerColor,
+    showFoundation, showBlush, showLip, showGloss, showLipLiner,
+    skinSmooth, skinSmoothStrength, eyeBrightness,
+    autoMatchResult,
+  };
+  const hostStateKey = JSON.stringify(hostState);
+  const onStateChangeRef = useRef(onStateChange);
+  onStateChangeRef.current = onStateChange;
+  const lastPublishedRef = useRef(null);
+
+  useEffect(() => {
+    const snapshot = buildTryOnState(hostState);
+    const key = JSON.stringify(snapshot);
+    if (key === lastPublishedRef.current) return;
+    lastPublishedRef.current = key;
+    if (onStateChangeRef.current) {
+      try {
+        onStateChangeRef.current(snapshot);
+      } catch (e) {
+        console.error('onStateChange error:', e);
+      }
+    }
+    // iframe embed: mirror the selection to the parent page
+    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'tryon:stateChange', payload: snapshot }, '*');
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }, [hostStateKey]);
+
+  // ───── Host bridge · control ────────────────────────────────────────────
+  // The host can change the selection with a partial patch, e.g.
+  //   el.setState({ foundation: { sku: '212-66160' } })
+  //   el.setState({ blush: { visible: false } })
+  const applyHostState = (patch) => {
+    if (!patch || typeof patch !== 'object') return;
+
+    if (patch.foundation && typeof patch.foundation === 'object') {
+      const f = patch.foundation;
+      if (f.sku) {
+        const tone = foundationTones.find(t => t.sku === f.sku);
+        if (tone) setFoundationColor(tone.hex);
+      } else if (typeof f.color === 'string') {
+        setFoundationColor(f.color);
+      }
+      if (typeof f.opacity === 'number') setOpacity(clamp01(f.opacity));
+      if (typeof f.matte === 'number') setMatte(clamp01(f.matte));
+      if (typeof f.visible === 'boolean') setShowFoundation(f.visible);
+    }
+
+    if (patch.blush && typeof patch.blush === 'object') {
+      const b = patch.blush;
+      if (b.sku) {
+        const tone = blushTones.find(t => t.sku === b.sku);
+        if (tone) setBlushColor(tone.hex);
+      } else if (typeof b.color === 'string') {
+        setBlushColor(b.color);
+      }
+      if (typeof b.visible === 'boolean') setShowBlush(b.visible);
+    }
+
+    if (patch.lipstick && typeof patch.lipstick === 'object') {
+      const l = patch.lipstick;
+      if (l.sku) {
+        const tone = lipstickTones.find(t => t.sku === l.sku);
+        if (tone) setLipColor(tone.hex);
+      } else if (typeof l.color === 'string') {
+        setLipColor(l.color);
+      }
+      if (typeof l.visible === 'boolean') setShowLip(l.visible);
+    }
+
+    if (patch.lipliner && typeof patch.lipliner === 'object') {
+      const l = patch.lipliner;
+      if (l.sku) {
+        const tone = liplinerTones.find(t => t.sku === l.sku);
+        if (tone) setLipLinerColor(tone.hex);
+      } else if (typeof l.color === 'string') {
+        setLipLinerColor(l.color);
+      }
+      if (typeof l.visible === 'boolean') setShowLipLiner(l.visible);
+    }
+
+    if (patch.lipGloss && typeof patch.lipGloss === 'object') {
+      const g = patch.lipGloss;
+      if (typeof g.color === 'string') setLipGlossColor(g.color);
+      if (typeof g.opacity === 'number') setLipGlossOpacity(clamp01(g.opacity));
+      if (typeof g.visible === 'boolean') setShowGloss(g.visible);
+    }
+
+    if (patch.skinSmoothing && typeof patch.skinSmoothing === 'object') {
+      const s = patch.skinSmoothing;
+      if (typeof s.enabled === 'boolean') setSkinSmooth(s.enabled);
+      if (typeof s.strength === 'number') setSkinSmoothStrength(Math.max(0, Math.min(0.7, s.strength)));
+    }
+    if (typeof patch.eyeBrightness === 'number') setEyeBrightness(Math.max(0, Math.min(0.1, patch.eyeBrightness)));
+  };
+
+  // Hand the control API to the <virtual-try-on> wrapper (or the standalone page).
+  const hostApiRef = useRef(null);
+  hostApiRef.current = {
+    getState: () => buildTryOnState(hostState),
+    setState: (patch) => applyHostState(patch),
+  };
+  useEffect(() => {
+    if (!onApi) return;
+    onApi({
+      getState: () => hostApiRef.current.getState(),
+      setState: (patch) => hostApiRef.current.setState(patch),
+    });
+  }, [onApi]);
+
+  // iframe embeds: accept { type: 'configure' | 'setState', payload } from the parent page.
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.parent === window) return;
+    const handleMessage = (event) => {
+      if (event.source !== window.parent) return;
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'configure') applyHostState(patchFromConfigure(data.payload));
+      else if (data.type === 'setState') applyHostState(data.payload);
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * Єдина функція аналізу якості відео — об'єднує перевірку тіней та шуму

@@ -121,6 +121,86 @@ class VirtualTryOnElement extends HTMLElement {
     // Замість @media (max-width: 1023px) ми використовуємо клас .vto-mobile,
     // який додається на цей елемент на основі ширини самого блоку (не екрану).
     this._mobileBreakpoint = 1024;
+
+    // ── Host feedback state ──
+    // Latest selection snapshot from the React app (SKUs, colours, layers, mode).
+    this._state = null;
+    this._api = null;
+    this._readyEmitted = false;
+    this._handleStateChange = this._handleStateChange.bind(this);
+    this._handleApi = this._handleApi.bind(this);
+  }
+
+  /**
+   * ── Host feedback API ──────────────────────────────────────────────────
+   * The element dispatches two DOM events:
+   *   `tryon:ready`  — once, with the initial state snapshot (detail = state)
+   *   `tryon:change` — every time the user (or a host call) changes the selection
+   * The snapshot contains the dataset SKU + colour + visibility of every layer,
+   * the tuning values, the mode and the last auto-match result.
+   * ______________________________
+   * `element.state` / `element.getState()` return the latest snapshot.
+   * `element.setState(patch)` (and the `set*Sku()` helpers) update the selection
+   * from the host — the change is reflected in `tryon:change` as well.
+   */
+
+  /** Latest state snapshot (foundation/blush/lipstick/lipliner SKUs, layers, mode…). */
+  getState() {
+    return this._state ? JSON.parse(JSON.stringify(this._state)) : null;
+  }
+
+  /** Alias for `getState()`: read `element.state`. */
+  get state() {
+    return this.getState();
+  }
+
+  /**
+   * Change the selection from the host, e.g.
+   *   el.setState({ foundation: { sku: '212-66160' } })
+   *   el.setState({ blush: { visible: false } })
+   * Returns true when the widget is mounted and accepted the patch.
+   */
+  setState(patch) {
+    if (!this._api) return false;
+    this._api.setState(patch);
+    return true;
+  }
+
+  /** Convenience helpers: pick a dataset SKU for a layer from the host. */
+  setFoundationSku(sku) {
+    return this.setState({ foundation: { sku } });
+  }
+
+  setBlushSku(sku) {
+    return this.setState({ blush: { sku } });
+  }
+
+  setLipstickSku(sku) {
+    return this.setState({ lipstick: { sku } });
+  }
+
+  setLiplinerSku(sku) {
+    return this.setState({ lipliner: { sku } });
+  }
+
+  /** Receives the imperative API from the React app once it is mounted. */
+  _handleApi(api) {
+    this._api = api;
+  }
+
+  /** Receives every state snapshot from the React app and notifies the host page. */
+  _handleStateChange(state) {
+    this._state = state;
+    const detail = this.getState();
+    const eventName = this._readyEmitted ? 'tryon:change' : 'tryon:ready';
+    this._readyEmitted = true;
+    this.dispatchEvent(
+      new CustomEvent(eventName, {
+        detail,
+        bubbles: true,
+        composed: true,
+      })
+    );
   }
 
   /**
@@ -172,6 +252,8 @@ class VirtualTryOnElement extends HTMLElement {
             lipstickProductSku={this.getAttribute('lipstick-product-sku') || undefined}
             liplinerProductSku={this.getAttribute('lipliner-product-sku') || undefined}
             recomendedFoundationSku={this.getAttribute('recomended-foundation-sku') || undefined}
+            onStateChange={this._handleStateChange}
+            onApi={this._handleApi}
           />
         );
       }
@@ -199,6 +281,9 @@ class VirtualTryOnElement extends HTMLElement {
       this._root.unmount();
       this._root = null;
     }
+    this._api = null;
+    this._state = null;
+    this._readyEmitted = false;
     this._isInitializing = false;
   }
 }
