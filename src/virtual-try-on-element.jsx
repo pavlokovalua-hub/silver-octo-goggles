@@ -85,6 +85,19 @@ function injectCSS(url) {
 // We look for the <script> tag that has 'virtual-try-on' in its src.
 // This works even when connectedCallback fires asynchronously and
 // document.currentScript is no longer available.
+// ── Boolean init flags (HTML attribute or URL parameter) ──
+// Truthy values: present with no value, "true", "1", "yes". Absent = false.
+function flagValue(value) {
+  if (value === null || value === undefined) return false;
+  const normalized = String(value).trim().toLowerCase();
+  return normalized === '' || normalized === 'true' || normalized === '1' || normalized === 'yes';
+}
+
+function readUrlFlag(name) {
+  if (typeof window === 'undefined') return false;
+  return flagValue(new URLSearchParams(window.location.search).get(name));
+}
+
 function getScriptDir() {
   // 1. Try document.currentScript first (works during synchronous execution)
   if (document.currentScript) {
@@ -127,21 +140,29 @@ class VirtualTryOnElement extends HTMLElement {
     this._state = null;
     this._api = null;
     this._readyEmitted = false;
+    this._lastSkinHex = null;
     this._handleStateChange = this._handleStateChange.bind(this);
     this._handleApi = this._handleApi.bind(this);
   }
 
   /**
-   * ── Host feedback API ──────────────────────────────────────────────────
-   * The element dispatches two DOM events:
-   *   `tryon:ready`  — once, with the initial state snapshot (detail = state)
-   *   `tryon:change` — every time the user (or a host call) changes the selection
+   * ── Host feedback / control API ────────────────────────────────────────
+   * The element dispatches three DOM events:
+   *   `tryon:ready`    — once, with the initial state snapshot (detail = state)
+   *   `tryon:change`   — every time the user (or a host call) changes the selection
+   *   `tryon:skintone` — when auto-match detects a new skin colour:
+   *                      detail = { hex, r, g, b } (the widget returns the COLOUR only;
+   *                      product matching is done by the host)
    * The snapshot contains the dataset SKU + colour + visibility of every layer,
-   * the tuning values, the mode and the last auto-match result.
+   * the tuning values, the mode and the last auto-match result (`autoMatch`).
    * ______________________________
    * `element.state` / `element.getState()` return the latest snapshot.
    * `element.setState(patch)` (and the `set*Sku()` helpers) update the selection
    * from the host — the change is reflected in `tryon:change` as well.
+   * `element.applyColor(target, color)` applies a colour from outside to a named
+   * area: `skin` (foundation), `lips` (lipstick), `blush`, `liner` (lipliner),
+   * `gloss` (lipGloss). Aliases: foundation/face, lip/lipstick, cheeks,
+   * lipliner/lip-liner, lipgloss/lip-gloss. Returns true when applied.
    */
 
   /** Latest state snapshot (foundation/blush/lipstick/lipliner SKUs, layers, mode…). */
@@ -164,6 +185,25 @@ class VirtualTryOnElement extends HTMLElement {
     if (!this._api) return false;
     this._api.setState(patch);
     return true;
+  }
+
+  /**
+   * Apply a colour from the host to a named widget area.
+   *   el.applyColor('skin', '#d9ae8a')   // foundation
+   *   el.applyColor('lips', '#bd2846')   // lipstick
+   *   el.applyColor('blush', '#f5a29a')  // blush
+   *   el.applyColor('liner', '#a55a50')  // lip liner
+   *   el.applyColor('gloss', '#ffd6e8')  // lip gloss
+   * Accepts #rgb / #rrggbb / rgb(r,g,b). Returns true when applied.
+   */
+  applyColor(target, color) {
+    if (!this._api || typeof this._api.applyColor !== 'function') return false;
+    return this._api.applyColor(target, color);
+  }
+
+  /** Alias for `applyColor(target, color)`. */
+  setColor(target, color) {
+    return this.applyColor(target, color);
   }
 
   /** Convenience helpers: pick a dataset SKU for a layer from the host. */
@@ -201,6 +241,19 @@ class VirtualTryOnElement extends HTMLElement {
         composed: true,
       })
     );
+
+    // Auto-match detected a (new) skin colour → let the host pick the products.
+    const detected = state?.autoMatch || null;
+    if (detected?.hex && detected.hex !== this._lastSkinHex) {
+      this._lastSkinHex = detected.hex;
+      this.dispatchEvent(
+        new CustomEvent('tryon:skintone', {
+          detail: { ...detected },
+          bubbles: true,
+          composed: true,
+        })
+      );
+    }
   }
 
   /**
@@ -244,6 +297,11 @@ class VirtualTryOnElement extends HTMLElement {
 
       // 4. Mount React app (only once), passing product SKUs as props (not via URL)
       if (!this._root) {
+        const scanFirstAttr = this.hasAttribute('skin-scan-first')
+          ? this.getAttribute('skin-scan-first')
+          : null;
+        const skinScanFirst = scanFirstAttr !== null ? flagValue(scanFirstAttr) : readUrlFlag('skin-scan-first');
+
         this._root = ReactDOM.createRoot(this);
         this._root.render(
           <App
@@ -252,6 +310,7 @@ class VirtualTryOnElement extends HTMLElement {
             lipstickProductSku={this.getAttribute('lipstick-product-sku') || undefined}
             liplinerProductSku={this.getAttribute('lipliner-product-sku') || undefined}
             recomendedFoundationSku={this.getAttribute('recomended-foundation-sku') || undefined}
+            skinScanFirst={skinScanFirst}
             onStateChange={this._handleStateChange}
             onApi={this._handleApi}
           />
@@ -284,6 +343,7 @@ class VirtualTryOnElement extends HTMLElement {
     this._api = null;
     this._state = null;
     this._readyEmitted = false;
+    this._lastSkinHex = null;
     this._isInitializing = false;
   }
 }

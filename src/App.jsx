@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { applySkinSmoothing } from './skinSmoothing';
+import {
+  getLastDigits,
+  hexToRgb,
+  normalizeColor,
+  resolveColorTarget,
+  rgbStrToHex,
+  rgbToHex,
+} from './foundationMath.js';
 import foundationsData from './datasets/foundations.json';
 import blushData from './datasets/blush.json';
 import lipsticksData from './datasets/lipsticks.json';
@@ -87,21 +95,8 @@ const CUTOUT_GROUPS = [
   LIPS_LOWER_OUTER,
 ];
 
-// ─────── RGB-парсинг ───────
-function rgbStrToHex(rgbStr) {
-  const match = rgbStr.match(/rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/);
-  if (!match) return '#000000';
-  const r = parseInt(match[1]);
-  const g = parseInt(match[2]);
-  const b = parseInt(match[3]);
-  return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
-}
-
-function getLastDigits(sku) {
-  return sku.slice(-3);
-}
-
-// Підготовлені дані тонів
+// Підготовлені дані тонів (локальний датасет віджета для пікерів / SKU).
+// Підбір продукту під визначений колір шкіри виконує хост (aura-atelier).
 const foundationTones = foundationsData.map(item => {
   const hex = rgbStrToHex(item.background);
   const number = getLastDigits(item.sku);
@@ -210,8 +205,16 @@ function buildTryOnState(s) {
       strength: s.skinSmoothStrength,
     },
     eyeBrightness: s.eyeBrightness,
+    // Auto-match returns the DETECTED SKIN COLOUR only — the host picks the product
+    // (shade matching / top-3 per brand lives in aura-atelier).
     autoMatch: s.autoMatchResult
-      ? { sku: s.autoMatchResult.sku, hex: s.autoMatchResult.hex, number: s.autoMatchResult.number }
+      ? {
+          hex: s.autoMatchResult.hex,
+          r: s.autoMatchResult.r,
+          g: s.autoMatchResult.g,
+          b: s.autoMatchResult.b,
+          ts: s.autoMatchResult.ts ?? null,
+        }
       : null,
   };
 }
@@ -253,25 +256,18 @@ function patchFromConfigure(payload) {
     if (typeof p.skinSmoothStrength === 'number') patch.skinSmoothing.strength = Math.max(0, Math.min(0.7, p.skinSmoothStrength));
   }
   if (typeof p.eyeBrightness === 'number') patch.eyeBrightness = Math.max(0, Math.min(0.1, p.eyeBrightness));
+  if (p.skipToneScan === true) patch.skipToneScan = true;
+
+  // Host colour API via `configure`: { applyColor: { target: 'lips', color: '#bd2846' } }
+  if (p.applyColor && typeof p.applyColor === 'object') {
+    const target = p.applyColor.target ?? p.applyColor.type ?? p.applyColor.zone;
+    const color = p.applyColor.color ?? p.applyColor.value ?? p.applyColor.hex;
+    if (typeof target === 'string' && typeof color === 'string') {
+      patch.applyColor = { target, color };
+    }
+  }
 
   return patch;
-}
-
-// ─────── hex → RGB з кешем ───────
-const _hexRgbCache = new Map();
-function hexToRgb(hex) {
-  const cached = _hexRgbCache.get(hex);
-  if (cached) return cached;
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  if (!result) return null;
-  const rgb = {
-    r: parseInt(result[1], 16),
-    g: parseInt(result[2], 16),
-    b: parseInt(result[3], 16),
-  };
-  if (_hexRgbCache.size > 100) _hexRgbCache.clear();
-  _hexRgbCache.set(hex, rgb);
-  return rgb;
 }
 
 // ─────── Canvas-допоміжні функції ───────
@@ -308,24 +304,18 @@ function strokePath(ctx, landmarks, indices, fw, fh) {
   if (first) ctx.lineTo(first.x * fw, first.y * fh);
 }
 
-// ─────── Color distance function (weighted RGB with emphasis on warmth) ───────
-function colorDistance(c1, c2) {
-  // Зважена евклідова відстань: більша вага на червоний і зелений (важливо для тону шкіри)
-  const dr = c1.r - c2.r;
-  const dg = c1.g - c2.g;
-  const db = c1.b - c2.b;
-  // Червоний і зелений — ключові для тону шкіри, синій менш важливий
-  return dr * dr * 0.45 + dg * dg * 0.35 + db * db * 0.2;
-}
+// ─────── Auto-foundation match: sample skin from video, then recommend top 3 per brand ───────
+let _skinSampleCanvas = null;
 
-// ─────── Auto-foundation match: sample skin from video, find closest tone ───────
-// Повертає { hex, sku, number } — найкращий збіг з foundationTones
-function findBestFoundationMatch(videoEl, landmarks, w, h) {
-  // Малюємо поточний кадр на тимчасовому канвасі
-  const tempCanvas = document.createElement('canvas');
-  tempCanvas.width = w;
-  tempCanvas.height = h;
-  const tempCtx = tempCanvas.getContext('2d');
+// Повертає усереднений колір шкіри { r, g, b } з поточного кадру (або null, якщо зразків мало)
+function sampleSkinToneFromVideo(videoEl, landmarks, w, h) {
+  if (!videoEl || !landmarks || w <= 0 || h <= 0) return null;
+
+  // Малюємо поточний кадр на кешованому канвасі
+  if (!_skinSampleCanvas) _skinSampleCanvas = document.createElement('canvas');
+  if (_skinSampleCanvas.width !== w) _skinSampleCanvas.width = w;
+  if (_skinSampleCanvas.height !== h) _skinSampleCanvas.height = h;
+  const tempCtx = _skinSampleCanvas.getContext('2d', { willReadFrequently: true });
   tempCtx.drawImage(videoEl, 0, 0, w, h);
   const imageData = tempCtx.getImageData(0, 0, w, h).data;
 
@@ -381,24 +371,8 @@ function findBestFoundationMatch(videoEl, landmarks, w, h) {
   avgR = Math.round(avgR / selectedSamples.length);
   avgG = Math.round(avgG / selectedSamples.length);
   avgB = Math.round(avgB / selectedSamples.length);
-  const skinAvg = { r: avgR, g: avgG, b: avgB };
-
-  // Знаходимо найближчий тон з foundationTones
-  let bestDist = Infinity;
-  let bestMatch = null;
-  for (const tone of foundationTones) {
-    const rgb = hexToRgb(tone.hex);
-    if (!rgb) continue;
-    const dist = colorDistance(skinAvg, rgb);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestMatch = tone;
-    }
-  }
-
-  return bestMatch;
+  return { r: avgR, g: avgG, b: avgB };
 }
-
 
 function computeFaceBounds(landmarks) {
 
@@ -514,6 +488,18 @@ function getDefaultLiplinerColor(liplinerProductSku) {
   return def ? def.hex : liplinerTones[0]?.hex || '#390404';
 }
 
+// ───── Чи вмикати режим "спочатку визначення тону" (skin-scan-first) ─────
+// Значення з props (HTML-атрибут / custom element) має пріоритет; у standalone-режимі
+// читаємо URL-параметр `?skin-scan-first=1`.
+function isSkinScanFirstEnabled(prop) {
+  if (typeof prop === 'boolean') return prop;
+  if (typeof window === 'undefined') return false;
+  const value = new URLSearchParams(window.location.search).get('skin-scan-first');
+  if (value === null) return false;
+  const normalized = String(value).trim().toLowerCase();
+  return normalized === '' || normalized === 'true' || normalized === '1' || normalized === 'yes';
+}
+
 // ────────── Основний компонент ──────────
 function App({
   foundationProductSku,
@@ -521,12 +507,15 @@ function App({
   lipstickProductSku,
   liplinerProductSku,
   recomendedFoundationSku,
+  skinScanFirst,
   onStateChange, // host feedback: called with the state snapshot whenever the selection changes
   onApi,         // host control: called once with { getState, setState }
 }) {
   // ───── Resolve recommended-foundation-sku ─────
   const recomendedSku = resolveRecomendedSku(recomendedFoundationSku);
   const isSingleProductView = !!recomendedSku;
+  const skinScanFirstEnabled = isSkinScanFirstEnabled(skinScanFirst);
+  const initialToneGate = skinScanFirstEnabled && !isSingleProductView;
 
   // Якщо є рекомендований SKU — використовуємо його колір як безумовний дефолт
   let defaultFoundationColor = getDefaultFoundationColor(foundationProductSku);
@@ -588,6 +577,10 @@ function App({
   const [showAutoMatchPopup, setShowAutoMatchPopup] = useState(false);
   const [autoMatchResult, setAutoMatchResult] = useState(null);
   const autoMatchTimerRef = useRef(null);
+  // ── skin-scan-first: доки тон не визначено, замість нижніх кнопок показуємо кнопку сканування ──
+  const [toneGatePending, setToneGatePending] = useState(initialToneGate);
+  const [toneScanning, setToneScanning] = useState(false);
+  const [toneScanError, setToneScanError] = useState(null);
 
   // ───── Auto-foundation match popup handler ─────
   // Спочатку показуємо попап з інструкцією
@@ -612,31 +605,19 @@ function App({
 
   // ───── Auto-foundation match handler ─────
   const handleAutoMatchInternal = () => {
-    const lm = latestLandmarksRef.current;
     const video = videoRef.current;
-    if (!lm || !video || !canvasRef.current) return;
+    if (!video || !canvasRef.current) return;
     if (lowLightWarningRef.current) return;
 
     setAutoMatching(true);
     setShowAutoMatch(false);
 
     // Невелика затримка, щоб кадр встиг оновитись
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        const width = canvasRef.current.width;
-        const height = canvasRef.current.height;
-        const match = findBestFoundationMatch(video, lm, width, height);
-        if (match) {
-          setFoundationColor(match.hex);
-          setShowFoundation(true);
-          setAutoMatchResult({ sku: match.sku, hex: match.hex, number: match.number });
-          setShowAutoMatch(true);
-
-          // Автоматично приховуємо сповіщення через 5 секунд
-          if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
-          autoMatchTimerRef.current = setTimeout(() => {
-            setShowAutoMatch(false);
-          }, 5000);
+        const skin = await collectToneScanSamples({ frames: 6, intervalMs: 100 });
+        if (skin) {
+          applyDetectedSkinColor(skin);
         } else {
           setAutoMatchResult(null);
           setShowAutoMatch(true);
@@ -673,6 +654,66 @@ function App({
   const _fbMatteBlurRef = useRef(null);
   // Кешовані дані computeFaceBounds (одна обчислення на кадр)
   const _cachedBoundsRef = useRef(null);
+
+  // ───── Auto-match / skin-scan helpers ─────
+  // The widget detects the skin colour and reports it (state snapshot `autoMatch`
+  // + `tryon:skintone` event). It also previews that colour on the skin layer;
+  // the host (aura-atelier) matches the product and can override it via `applyColor`.
+  const applyDetectedSkinColor = (skin) => {
+    if (!skin) return;
+    const hex = typeof skin.hex === 'string' ? normalizeColor(skin.hex) : rgbToHex(skin);
+    if (!hex) return;
+    const rgb = hexToRgb(hex) || skin;
+    setFoundationColor(hex);
+    setShowFoundation(true);
+    setAutoMatchResult({ hex, r: rgb.r, g: rgb.g, b: rgb.b, ts: Date.now() });
+    setShowAutoMatch(true);
+    if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
+    autoMatchTimerRef.current = setTimeout(() => setShowAutoMatch(false), 7000);
+  };
+
+  // Усереднюємо колір шкіри за кількома кадрами (стабільніше за один кадр)
+  const collectToneScanSamples = async ({ frames = 8, intervalMs = 100 } = {}) => {
+    const samples = [];
+    for (let i = 0; i < frames; i++) {
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      const lm = latestLandmarksRef.current;
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!lm || !video || !canvas || !canvas.width || !canvas.height) continue;
+      const sample = sampleSkinToneFromVideo(video, lm, canvas.width, canvas.height);
+      if (sample) samples.push(sample);
+    }
+    if (samples.length === 0) return null;
+    const n = samples.length;
+    return {
+      r: Math.round(samples.reduce((sum, s) => sum + s.r, 0) / n),
+      g: Math.round(samples.reduce((sum, s) => sum + s.g, 0) / n),
+      b: Math.round(samples.reduce((sum, s) => sum + s.b, 0) / n),
+    };
+  };
+
+  // ── skin-scan-first: кнопка "Start skin tone scan" у гейті ──
+  const handleToneScan = async () => {
+    if (toneScanning) return;
+    if (lowLightWarningRef.current) {
+      setToneScanError('Poor lighting — add more light and try again.');
+      return;
+    }
+    setToneScanning(true);
+    setToneScanError(null);
+    try {
+      const skin = await collectToneScanSamples();
+      if (!skin) {
+        setToneScanError('Could not read your skin tone. Face the camera in even light and try again.');
+        return;
+      }
+      applyDetectedSkinColor(skin);
+      setToneGatePending(false);
+    } finally {
+      setToneScanning(false);
+    }
+  };
 
 
   // ───── Temporal smoothing for landmarks (low-pass filter / EWMA) ─────
@@ -821,32 +862,51 @@ function App({
   onStateChangeRef.current = onStateChange;
   const lastPublishedRef = useRef(null);
 
-  useEffect(() => {
-    const snapshot = buildTryOnState(hostState);
-    const key = JSON.stringify(snapshot);
-    if (key === lastPublishedRef.current) return;
-    lastPublishedRef.current = key;
-    if (onStateChangeRef.current) {
-      try {
-        onStateChangeRef.current(snapshot);
-      } catch (e) {
-        console.error('onStateChange error:', e);
-      }
+  // ───── Host bridge · colour API ─────────────────────────────────────────
+  // Apply a colour sent from outside to a named widget area:
+  //   applyColor('skin', '#d9ae8a')     → foundation
+  //   applyColor('lips', '#bd2846')     → lipstick
+  //   applyColor('blush', '#f5a29a')    → blush
+  //   applyColor('liner', '#a55a50')    → lip liner
+  //   applyColor('gloss', '#ffd6e8')    → lip gloss
+  // Aliases: foundation/face, lip/lipstick, cheeks, lipliner/lip-liner, lipgloss/lip-gloss.
+  // Accepts #rgb, #rrggbb and rgb(r, g, b); returns true when applied.
+  const applyHostColor = (target, color) => {
+    const layer = resolveColorTarget(target);
+    const hex = normalizeColor(color);
+    if (!layer || !hex) return false;
+    switch (layer) {
+      case 'foundation':
+        setFoundationColor(hex);
+        setShowFoundation(true);
+        break;
+      case 'lipstick':
+        setLipColor(hex);
+        setShowLip(true);
+        break;
+      case 'blush':
+        setBlushColor(hex);
+        setShowBlush(true);
+        break;
+      case 'lipliner':
+        setLipLinerColor(hex);
+        setShowLipLiner(true);
+        break;
+      case 'lipGloss':
+        setLipGlossColor(hex);
+        setShowGloss(true);
+        break;
+      default:
+        return false;
     }
-    // iframe embed: mirror the selection to the parent page
-    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
-      try {
-        window.parent.postMessage({ type: 'tryon:stateChange', payload: snapshot }, '*');
-      } catch (e) {
-        /* ignore */
-      }
-    }
-  }, [hostStateKey]);
+    return true;
+  };
 
   // ───── Host bridge · control ────────────────────────────────────────────
   // The host can change the selection with a partial patch, e.g.
   //   el.setState({ foundation: { sku: '212-66160' } })
   //   el.setState({ blush: { visible: false } })
+  //   el.setState({ applyColor: { target: 'lips', color: '#bd2846' } })
   const applyHostState = (patch) => {
     if (!patch || typeof patch !== 'object') return;
 
@@ -909,6 +969,27 @@ function App({
       if (typeof s.strength === 'number') setSkinSmoothStrength(Math.max(0, Math.min(0.7, s.strength)));
     }
     if (typeof patch.eyeBrightness === 'number') setEyeBrightness(Math.max(0, Math.min(0.1, patch.eyeBrightness)));
+
+    // Colour API via setState: { applyColor: { target: 'skin', color: '#d9ae8a' } }
+    // or flat { target: 'lips', color: '#bd2846' }.
+    const colorPatch =
+      patch.applyColor && typeof patch.applyColor === 'object'
+        ? patch.applyColor
+        : patch.color && typeof patch.color === 'object'
+          ? patch.color
+          : null;
+    if (colorPatch) {
+      applyHostColor(
+        colorPatch.target ?? colorPatch.type ?? colorPatch.zone,
+        colorPatch.color ?? colorPatch.value ?? colorPatch.hex,
+      );
+    } else if (typeof patch.target === 'string' && typeof patch.color === 'string') {
+      applyHostColor(patch.target, patch.color);
+    }
+
+    // Host can dismiss the `skin-scan-first` gate (e.g. a product "Try Live on Camera"
+    // click passes its product + tone and wants the controls right away).
+    if (patch.skipToneScan === true) setToneGatePending(false);
   };
 
   // Hand the control API to the <virtual-try-on> wrapper (or the standalone page).
@@ -916,16 +997,48 @@ function App({
   hostApiRef.current = {
     getState: () => buildTryOnState(hostState),
     setState: (patch) => applyHostState(patch),
+    applyColor: (target, color) => applyHostColor(target, color),
   };
   useEffect(() => {
     if (!onApi) return;
     onApi({
       getState: () => hostApiRef.current.getState(),
       setState: (patch) => hostApiRef.current.setState(patch),
+      applyColor: (target, color) => hostApiRef.current.applyColor(target, color),
     });
   }, [onApi]);
 
-  // iframe embeds: accept { type: 'configure' | 'setState', payload } from the parent page.
+  // ───── Host bridge · feedback ───────────────────────────────────────────
+  // Declared AFTER the control API effect so `onApi` already handed the
+  // `{ getState, setState }` API to the element before the first snapshot fires
+  // (`tryon:ready`) — the host can then sync state inside the ready handler.
+  // Publishes the current selection to the embedding page whenever it changes
+  // (user picks a tone, toggles a layer, runs auto-match, moves a slider…):
+  //   React prop onStateChange(snapshot) → <virtual-try-on> `tryon:ready` / `tryon:change`
+  //   iframe embed                       → parent.postMessage({ type: 'tryon:stateChange', payload })
+  useEffect(() => {
+    const snapshot = buildTryOnState(hostState);
+    const key = JSON.stringify(snapshot);
+    if (key === lastPublishedRef.current) return;
+    lastPublishedRef.current = key;
+    if (onStateChangeRef.current) {
+      try {
+        onStateChangeRef.current(snapshot);
+      } catch (e) {
+        console.error('onStateChange error:', e);
+      }
+    }
+    // iframe embed: mirror the selection to the parent page
+    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'tryon:stateChange', payload: snapshot }, '*');
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  }, [hostStateKey]);
+
+  // iframe embeds: accept { type: 'configure' | 'setState' | 'applyColor', payload } from the parent page.
   useEffect(() => {
     if (typeof window === 'undefined' || window.parent === window) return;
     const handleMessage = (event) => {
@@ -934,6 +1047,13 @@ function App({
       if (!data || typeof data !== 'object') return;
       if (data.type === 'configure') applyHostState(patchFromConfigure(data.payload));
       else if (data.type === 'setState') applyHostState(data.payload);
+      else if (data.type === 'applyColor') {
+        const p = data.payload && typeof data.payload === 'object' ? data.payload : {};
+        applyHostColor(
+          p.target ?? p.type ?? p.zone,
+          p.color ?? p.value ?? p.hex,
+        );
+      }
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
@@ -2201,6 +2321,52 @@ function App({
     </div>
   );
 
+  // ───── Shared auto-match notification (detected skin colour) ─────
+  const autoMatchNotification = showAutoMatch && (
+    <div className="auto-match-notification" onClick={() => setShowAutoMatch(false)}>
+      <div className="auto-match-content">
+        <div className="auto-match-head">
+          <div className="auto-match-icon">✨</div>
+          <div className="auto-match-heading">
+            {autoMatchResult ? (
+              <>
+                <div className="auto-match-title">Skin Tone Detected!</div>
+                <div className="auto-match-detail">
+                  <span className="auto-match-swatch" style={{ backgroundColor: autoMatchResult.hex }} />
+                  <span>{autoMatchResult.hex}</span>
+                </div>
+              </>
+            ) : (
+              <div className="auto-match-title">Could not read your skin tone — try again</div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ───── skin-scan-first gate: single "Start skin tone scan" button instead of controls ─────
+  const toneScanGate = toneGatePending && !isSingleProductView && (
+    <div className="tone-scan-gate" role="dialog" aria-label="Skin tone detection">
+      <div className="tone-scan-gate-card">
+        <div className="tone-scan-gate-icon" aria-hidden="true">✨</div>
+        <h3 className="tone-scan-gate-title">Detect your skin tone</h3>
+        <p className="tone-scan-gate-text">
+          Look straight at the camera in even light. We'll match your foundation shade and unlock the try-on controls.
+        </p>
+        <button
+          type="button"
+          className="tone-scan-gate-btn"
+          onClick={handleToneScan}
+          disabled={toneScanning}
+        >
+          {toneScanning ? 'Scanning your skin tone…' : 'Start skin tone scan'}
+        </button>
+        {toneScanError && <p className="tone-scan-gate-error">{toneScanError}</p>}
+      </div>
+    </div>
+  );
+
   return (
     <>
       {/* ═══ СТАБІЛЬНЕ ВІДЕО/КАНВАС — завжди змонтовано ═══ */}
@@ -2216,7 +2382,7 @@ function App({
             <div className="shadow-warning shadow-warning-overlay"><span>⚠</span> Poor lighting — add more light for accurate shade matching</div>
           )}
 
-          {!isSingleProductView && (
+          {!isSingleProductView && !toneGatePending && (
             <>
               {/* ✨ Auto Match Foundation (mobile circular button) */}
               <button
@@ -2287,24 +2453,7 @@ function App({
           {showLiplinerTones && liplinerTonesPanel}
 
           {/* ✨ Auto-match notification (mobile) */}
-          {showAutoMatch && (
-            <div className="auto-match-notification" onClick={() => setShowAutoMatch(false)}>
-              <div className="auto-match-content">
-                <div className="auto-match-icon">✨</div>
-                {autoMatchResult ? (
-                  <>
-                    <div className="auto-match-title">Foundation Auto-Matched!</div>
-                    <div className="auto-match-detail">
-                      <span className="auto-match-swatch" style={{ backgroundColor: autoMatchResult.hex }} />
-                      <span>Tone #{autoMatchResult.number}</span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="auto-match-title">Could not match — not enough skin samples</div>
-                )}
-              </div>
-            </div>
-          )}
+          {autoMatchNotification}
         </div>
 
       ) : (
@@ -2322,7 +2471,7 @@ function App({
             </div>
           )}
 
-          {!isSingleProductView && (
+          {!isSingleProductView && !toneGatePending && (
             <>
 
               {/* ===== macOS-style Dock ===== */}
@@ -2429,28 +2578,14 @@ function App({
               {desktopSettingsPanel}
 
               {/* ✨ Auto-match notification */}
-              {showAutoMatch && (
-                <div className="auto-match-notification" onClick={() => setShowAutoMatch(false)}>
-                  <div className="auto-match-content">
-                    <div className="auto-match-icon">✨</div>
-                    {autoMatchResult ? (
-                      <>
-                        <div className="auto-match-title">Foundation Auto-Matched!</div>
-                        <div className="auto-match-detail">
-                          <span className="auto-match-swatch" style={{ backgroundColor: autoMatchResult.hex }} />
-                          <span>Tone #{autoMatchResult.number}</span>
-                        </div>
-                      </>
-                    ) : (
-                      <div className="auto-match-title">Could not match — not enough skin samples</div>
-                    )}
-                  </div>
-                </div>
-              )}
+              {autoMatchNotification}
             </>
           )}
         </div>
       )}
+
+      {/* ═══ skin-scan-first gate (start skin tone detection) ═══ */}
+      {toneScanGate}
 
       {/* ═══ Auto-match instruction popup ═══ */}
       {showAutoMatchPopup && (

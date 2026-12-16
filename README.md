@@ -113,6 +113,70 @@ URL: `https://pavlokovalua-hub.github.io/silver-octo-goggles/?lipliner-product-s
 
 ---
 
+### `skin-scan-first` — start with skin tone detection
+
+URL: `https://pavlokovalua-hub.github.io/silver-octo-goggles/?skin-scan-first=1`
+
+(The value `1`, `true`, `yes` or an empty value all enable it; omit the parameter to keep the default UI.)
+
+When enabled (and not in single-product preview), the widget **does not show the bottom controls at first**:
+no tone buttons / dock, no auto-match / share buttons. Instead a gate card offers a single
+**“Start skin tone scan”** button. The button samples the skin from the camera over several frames, detects the
+average **skin colour** and reports it (`autoMatch: { hex, r, g, b, ts }` in the state snapshot and a
+`tryon:skintone` event); only **after** a successful detection do the regular controls appear. The widget also
+previews that colour on the skin layer. If the scan fails (no face / too dark), an error is shown and the gate stays.
+
+The same flag can be passed as an HTML attribute on the web component:
+
+```html
+<virtual-try-on skin-scan-first="true" foundation-product-sku="212-66160"></virtual-try-on>
+```
+
+Prefer launching with a known product + tone (no gate)? Omit `skin-scan-first` and pass the SKUs as usual.
+
+---
+
+## Skin tone detection → host product matching
+
+The widget **does not choose products** — auto tone detection returns the detected **skin colour**, the embedding
+page runs its own shade matcher (e.g. Aura Atelier's multi-brand top-3-per-brand matcher) and sends the chosen
+product colour back via `applyColor(...)`.
+
+- state snapshot `autoMatch`: `{ hex, r, g, b, ts }` — the last detected skin colour (`null` before any detection);
+- DOM event **`tryon:skintone`** (`bubbles: true`, `composed: true`): `detail = { hex, r, g, b, ts }`, fired when a
+  new skin colour is detected (so the host can pick matching products immediately);
+- the widget previews the detected colour on the skin layer until a product colour is applied from outside.
+
+### `applyColor(target, color)` — host → widget colour API
+
+```js
+const el = document.querySelector('virtual-try-on');
+
+el.applyColor('skin', '#d9ae8a');   // foundation
+el.applyColor('lips', '#bd2846');   // lipstick
+el.applyColor('blush', '#f5a29a');  // blush
+el.applyColor('liner', '#a55a50');  // lip liner
+el.applyColor('gloss', '#ffd6e8');  // lip gloss
+```
+
+- accepted targets (case-insensitive): `skin` / `foundation` / `face`, `lips` / `lip` / `lipstick`,
+  `blush` / `cheeks`, `liner` / `lipliner` / `lip-liner`, `gloss` / `lipgloss` / `lip-gloss`
+  (`LipGloss`, `lip_gloss` also resolve);
+- colours: `#rgb`, `#rrggbb` (with or without `#`) and `rgb(r, g, b)` → normalized to lowercase `#rrggbb`;
+- applying a colour also switches that layer on (`visible: true`) and emits `tryon:change`;
+- returns `true` when applied, `false` for an unknown target / invalid colour / not-yet-mounted widget;
+- aliases: `el.setColor(target, color)`;
+- same via state patch: `el.setState({ applyColor: { target: 'lips', color: '#bd2846' } })` or
+  `el.setState({ target: 'lips', color: '#bd2846' })`;
+- iframe `postMessage`: `{ type: 'applyColor', payload: { target: 'lips', color: '#bd2846' } }`
+  (also supported via `configure` with an `applyColor` object).
+
+The widget keeps its local IL Makiage dataset for its own tone pickers / SKU mapping only.
+Multi-brand tone data and matching live in `aura-atelier` (`src/data/foundation-brands/`,
+`src/lib/scan/tones.ts`).
+
+---
+
 ## Combining Parameters
 
 You can combine multiple parameters:
@@ -426,9 +490,14 @@ works too):
   "lipGloss":   { "color": "#310606", "visible": false, "opacity": 0.19 },  // gloss has no dataset SKUs
   "skinSmoothing": { "enabled": true, "strength": 0.32 },
   "eyeBrightness": 0.05,
-  "autoMatch": { "sku": "212-66160", "hex": "#a17c62", "number": "160" }    // last auto-match, or null
+  "autoMatch": {                                  // last detected skin colour, or null
+    "hex": "#d8a988", "r": 216, "g": 169, "b": 136, "ts": 1734350000000
+  }
 }
 ```
+
+- `autoMatch` is the raw **detected skin colour** — the widget does not map it to a product; the host picks the
+  matching product(s) and sends their colour back with `el.applyColor(target, color)` (see above).
 
 - `sku` is the **dataset SKU** of the currently selected colour — `null` when the user picked a custom colour
   from the colour input or disabled the layer.

@@ -714,11 +714,14 @@ virtual-try-on.vto-mobile .desktop-layout {
 
 /* ===== AUTO-MATCH NOTIFICATION ===== */
 .auto-match-notification {
-  position: fixed;
+  position: absolute;
   top: 80px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
   animation: autoMatchSlideDown 0.35s ease;
   cursor: pointer;
 }
@@ -736,15 +739,33 @@ virtual-try-on.vto-mobile .desktop-layout {
 
 .auto-match-content {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 12px;
   padding: 14px 24px;
+  max-width: min(560px, 100%);
+  max-height: min(70vh, 540px);
+  overflow-y: auto;
   background: rgba(30, 30, 45, 0.95);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-radius: 16px;
   border: 1px solid rgba(168, 85, 247, 0.4);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 20px rgba(168, 85, 247, 0.15);
+}
+
+.auto-match-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.auto-match-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
 }
 
 .auto-match-icon {
@@ -774,6 +795,162 @@ virtual-try-on.vto-mobile .desktop-layout {
   border-radius: 6px;
   border: 2px solid rgba(255, 255, 255, 0.2);
   flex-shrink: 0;
+}
+
+/* ── Multi-brand recommendations: top 3 matches per brand ── */
+.auto-match-brand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: default;
+}
+
+.auto-match-brand-list-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+  text-align: left;
+}
+
+.auto-match-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-match-brand-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+  text-align: left;
+}
+
+.auto-match-brand-matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.auto-match-tone-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.auto-match-tone-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.auto-match-tone-btn.selected {
+  border-color: rgba(192, 132, 252, 0.9);
+  background: rgba(168, 85, 247, 0.2);
+}
+
+.auto-match-tone-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.auto-match-tone-score {
+  color: #c084fc;
+  font-weight: 500;
+}
+
+/* ===== SKIN TONE SCAN GATE (skin-scan-first) ===== */
+.tone-scan-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.tone-scan-gate-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 24px;
+  border-radius: 20px;
+  background: rgba(30, 30, 45, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(168, 85, 247, 0.4);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 20px rgba(168, 85, 247, 0.15);
+  text-align: center;
+}
+
+.tone-scan-gate-icon {
+  font-size: 28px;
+}
+
+.tone-scan-gate-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f9a8d4;
+  letter-spacing: 0.2px;
+}
+
+.tone-scan-gate-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.tone-scan-gate-btn {
+  margin-top: 4px;
+  width: 100%;
+  padding: 12px 20px;
+  border-radius: 14px;
+  border: none;
+  background: linear-gradient(135deg, #a855f7, #7c3aed);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 15px rgba(168, 85, 247, 0.3);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tone-scan-gate-btn:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.tone-scan-gate-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.tone-scan-gate-error {
+  margin: 0;
+  font-size: 12px;
+  color: #fca5a5;
 }
 
 /* ===== AUTO-MATCH INSTRUCTION POPUP ===== */
