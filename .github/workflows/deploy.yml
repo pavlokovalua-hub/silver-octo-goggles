@@ -20,8 +20,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
+      # Node 24–based releases (the v3/v4 Pages actions target Node 20 and fail to
+      # deploy when the runner forces them onto Node 24).
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: npm ci
@@ -35,10 +37,10 @@ jobs:
           sed -i 's|src="dist/virtual-try-on.js"|src="virtual-try-on.js"|g' dist/index.html
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: './dist'
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
