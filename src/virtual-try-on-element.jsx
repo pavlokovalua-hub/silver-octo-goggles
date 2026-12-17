@@ -207,6 +207,34 @@ class VirtualTryOnElement extends HTMLElement {
     return this.applyColor(target, color);
   }
 
+  /**
+   * Start the widget's multi-angle skin-tone scan (center → left → right).
+   * Shows the overlay guide inside the widget and reports the detected colour
+   * through `autoMatch` / `tryon:skintone`. Returns true when the scan started
+   * (false before the widget API is ready or on an older bundle).
+   * Also available as `el.setState({ skinScan: 'start' })`.
+   */
+  startSkinScan() {
+    if (!this._api || typeof this._api.startSkinScan !== 'function') return false;
+    try {
+      return Boolean(this._api.startSkinScan());
+    } catch (err) {
+      console.warn('VirtualTryOnElement: startSkinScan failed', err);
+      return false;
+    }
+  }
+
+  /** Reset / cancel the multi-angle skin scan. Also via `el.setState({ skinScan: 'reset' })`. */
+  resetSkinScan() {
+    if (!this._api || typeof this._api.resetSkinScan !== 'function') return false;
+    try {
+      return Boolean(this._api.resetSkinScan());
+    } catch (err) {
+      console.warn('VirtualTryOnElement: resetSkinScan failed', err);
+      return false;
+    }
+  }
+
   /** Convenience helpers: pick a dataset SKU for a layer from the host. */
   setFoundationSku(sku) {
     return this.setState({ foundation: { sku } });

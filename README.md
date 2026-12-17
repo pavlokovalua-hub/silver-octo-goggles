@@ -218,6 +218,23 @@ el.applyColor('gloss', '#ffd6e8');  // lip gloss
 - iframe `postMessage`: `{ type: 'applyColor', payload: { target: 'lips', color: '#bd2846' } }`
   (also supported via `configure` with an `applyColor` object).
 
+### `startSkinScan()` / `resetSkinScan()` — host-triggered multi-angle scan
+
+```js
+const el = document.querySelector('virtual-try-on');
+
+el.startSkinScan();   // center → left → right head-turn scan
+el.resetSkinScan();   // cancel an in-progress scan
+```
+
+- `startSkinScan()` shows the scan overlay (face-fitted oval, 3-segment ring, turn prompts, Cancel) and samples the
+  three angles; the detected colour + colourimetry arrive through the `autoMatch` snapshot field and the
+  `tryon:skintone` event, exactly like the widget's own Auto Match.
+- returns `true` when the scan started, `false` before the widget API is ready or on older bundles.
+- `resetSkinScan()` clears the scan session and hides the overlay; returns `true` on success.
+- same via state patch: `el.setState({ skinScan: 'start' })` / `el.setState({ skinScan: 'reset' })`
+  (or `{ startSkinScan: true }` / `{ resetSkinScan: true }`).
+
 The widget keeps its local IL Makiage dataset for its own tone pickers / SKU mapping only.
 Multi-brand tone data and matching live in `aura-atelier` (`src/data/foundation-brands/`,
 `src/lib/scan/tones.ts`).

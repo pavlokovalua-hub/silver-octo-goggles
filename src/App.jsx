@@ -811,16 +811,13 @@ function App({
   scanCallbacksRef.current = { onUpdate: handleScanUpdate, onComplete: handleScanComplete };
 
   const startSkinScan = () => {
-    if (lowLightWarningRef.current) {
-      setToneScanError('Poor lighting — add more light and try again.');
-      return;
-    }
     setToneScanError(null);
     setShowAutoMatch(false);
     if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
     setToneScanning(true);
     setAutoMatching(true);
     ensureScanSession().start();
+    return true;
   };
 
   const resetSkinScan = () => {
@@ -1115,6 +1112,12 @@ function App({
     // Host can dismiss the `skin-scan-first` gate (e.g. a product "Try Live on Camera"
     // click passes its product + tone and wants the controls right away).
     if (patch.skipToneScan === true) setToneGatePending(false);
+
+    // Host-triggered multi-angle skin scan (center → left → right):
+    //   el.setState({ skinScan: 'start' })  or  { startSkinScan: true }
+    //   el.setState({ skinScan: 'reset' })  or  { resetSkinScan: true }
+    if (patch.skinScan === 'start' || patch.startSkinScan === true) startSkinScan();
+    else if (patch.skinScan === 'reset' || patch.resetSkinScan === true) resetSkinScan();
   };
 
   // Hand the control API to the <virtual-try-on> wrapper (or the standalone page).
@@ -1123,6 +1126,11 @@ function App({
     getState: () => buildTryOnState(hostState),
     setState: (patch) => applyHostState(patch),
     applyColor: (target, color) => applyHostColor(target, color),
+    startSkinScan: () => startSkinScan(),
+    resetSkinScan: () => {
+      resetSkinScan();
+      return true;
+    },
   };
   useEffect(() => {
     if (!onApi) return;
@@ -1130,6 +1138,8 @@ function App({
       getState: () => hostApiRef.current.getState(),
       setState: (patch) => hostApiRef.current.setState(patch),
       applyColor: (target, color) => hostApiRef.current.applyColor(target, color),
+      startSkinScan: () => hostApiRef.current.startSkinScan(),
+      resetSkinScan: () => hostApiRef.current.resetSkinScan(),
     });
   }, [onApi]);
 
