@@ -170,11 +170,17 @@ The **Auto Match** button and the `skin-scan-first` gate share one scan engine (
   frame, then re-centred/resized only past a deadband with a slow EMA, so turns and quick moves never shake
   it). Ring stages: Center (top), Turn Left (bottom-left), Turn Right (bottom-right) — pending segments stay
   muted, the active segment is highlighted and fills with valid samples, completed segments turn solid pink.
+  While a side turn is still ahead (phase `left` / `right` and the head has not reached that phase's yaw range —
+  snapshot field `poseInRange: false`) **the segment for that side pulses green** (smooth opacity blink + green
+  glow, `is-awaiting-turn`; disabled under `prefers-reduced-motion`) so the direction reads at a glance.
   A discrete direction badge (hysteresis: `|yaw| ≥ 0.15` → left/right, `< 0.09` → center) points left / right
   / center and glides between slots on state changes instead of jittering with every yaw change. Mirror
   preview: the user's own left is screen-left. Crisp prompts (“Look straight ahead”, “Turn slightly to your
-  left/right”) sit in floating pills at the bottom edge, with a separate brief lighting hint pill when needed
-  and a small **Cancel** link.
+  left/right”) sit in floating pills at the bottom edge (no Cancel button — hosts stop a scan via
+  `resetSkinScan()` / a fresh `startSkinScan()`). Lighting hints — the
+  scan warning (`Uneven light…` / `Bright glare…`) and the low-light warning (`Poor lighting…`) — sit in the
+  **top-right corner of the widget** (just below the host's status row, max ~230 px wide) so they never cover
+  the scan oval / ring or the embedding page's layout around the mirror window.
 - **Reported result** — the detected colour + colourimetry (`lab`, `ita`, `tone`, `undertone`,
   `undertoneType`, `undertoneLabel`, plus the computed `recommendations` object) is returned in the scan
   result / state snapshot for hosts; the in-widget completion feedback stays the existing minimal
@@ -227,9 +233,11 @@ el.startSkinScan();   // center → left → right head-turn scan
 el.resetSkinScan();   // cancel an in-progress scan
 ```
 
-- `startSkinScan()` shows the scan overlay (face-fitted oval, 3-segment ring, turn prompts, Cancel) and samples the
-  three angles; the detected colour + colourimetry arrive through the `autoMatch` snapshot field and the
-  `tryon:skintone` event, exactly like the widget's own Auto Match.
+- `startSkinScan()` shows the scan overlay (face-fitted oval, 3-segment ring, green pulsing turn-target segment
+  while the head still has to turn, turn prompts) and samples the three angles; the detected colour +
+  colourimetry arrive through the `autoMatch` snapshot field and the `tryon:skintone` event, exactly like the
+  widget's own Auto Match. During the scan the snapshot exposes `phase`, `direction`, `progress`, `target` and
+  `poseInRange` (head already inside the active phase's yaw range).
 - returns `true` when the scan started, `false` before the widget API is ready or on older bundles.
 - `resetSkinScan()` clears the scan session and hides the overlay; returns `true` on success.
 - same via state patch: `el.setState({ skinScan: 'start' })` / `el.setState({ skinScan: 'reset' })`

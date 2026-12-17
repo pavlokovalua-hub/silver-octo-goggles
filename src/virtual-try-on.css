@@ -695,19 +695,23 @@ virtual-try-on.vto-mobile .desktop-layout {
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes shadowFadeInDesktop {
-  from { opacity: 0; transform: translateX(-50%) translateY(-4px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+@keyframes shadowFadeInCorner {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-/* Mobile shadow warning positioned above controls-panel */
+/* Mobile lighting warning — top-right corner of the widget (below the host's
+   status pill row so the two never overlap, whatever the frame width). */
 .shadow-warning-overlay {
   position: absolute;
-  bottom: 110px;
-  left: 8px;
-  right: 8px;
+  top: 44px;
+  right: 12px;
+  left: auto;
+  bottom: auto;
+  max-width: min(66%, 230px);
   z-index: 15;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 11px;
   padding: 6px 10px;
   margin: 0;
 }
@@ -1008,6 +1012,19 @@ virtual-try-on.vto-mobile .desktop-layout {
   filter: drop-shadow(0 0 6px rgba(244, 114, 182, 0.45));
 }
 
+/* Side turn still ahead (phase left / right, head not yet turned that way):
+   the segment for that side pulses green — a smooth blink that shows at a
+   glance which way to turn. */
+.skin-scan-seg.is-awaiting-turn .skin-scan-seg-track {
+  stroke: rgba(74, 222, 128, 0.9);
+  filter: drop-shadow(0 0 6px rgba(74, 222, 128, 0.55));
+  animation: scanSegAwaiting 1.5s ease-in-out infinite;
+}
+@keyframes scanSegAwaiting {
+  0%, 100% { stroke-opacity: 0.35; }
+  50% { stroke-opacity: 1; }
+}
+
 /* Direction badge: discrete left / center / right (glides between slots) */
 .skin-scan-dir {
   transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1060,23 +1077,35 @@ virtual-try-on.vto-mobile .desktop-layout {
   border-color: rgba(248, 113, 113, 0.35);
   background: rgba(40, 12, 16, 0.55);
 }
+/* Lighting hint sits in the widget's top-right corner — it no longer covers the
+   scan oval / ring or the host's mockup around the mirror window. */
+.skin-scan-light-hint--corner {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  left: auto;
+  bottom: auto;
+  max-width: min(66%, 230px);
+  z-index: 3;
+  text-align: left;
+  animation: scanHintFade 0.25s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skin-scan-seg.is-awaiting-turn .skin-scan-seg-track {
+    animation: none;
+    stroke-opacity: 1;
+  }
+  .desktop-shadow-warning,
+  .shadow-warning-overlay,
+  .skin-scan-light-hint--corner,
+  .skin-scan-float-hint {
+    animation: none;
+  }
+}
 @keyframes scanHintFade {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.skin-scan-cancel-link {
-  pointer-events: auto;
-  padding: 4px 10px;
-  border: none;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.65);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-  -webkit-tap-highlight-color: transparent;
-}
-.skin-scan-cancel-link:hover { color: #fff; }
 virtual-try-on.vto-mobile .skin-scan-guide { top: 42%; height: min(56%, 360px); }
 
 /* ===== AUTO-MATCH INSTRUCTION POPUP ===== */
@@ -1440,21 +1469,23 @@ virtual-try-on.vto-mobile .auto-match-notification {
 .desktop-shadow-warning {
   position: absolute;
   top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 16px;
+  left: auto;
   z-index: 15;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 16px;
+  max-width: min(58%, 320px);
+  padding: 6px 12px;
   background: rgba(255, 165, 0, 0.2);
   border: 1px solid rgba(255, 165, 0, 0.5);
   border-radius: 12px;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 1.35;
   color: #ffcc80;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  animation: shadowFadeInDesktop 0.3s ease;
+  animation: shadowFadeInCorner 0.3s ease;
 }
 
 /* ===== DESKTOP SETTINGS PANEL ===== */

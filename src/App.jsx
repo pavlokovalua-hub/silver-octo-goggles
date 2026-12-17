@@ -363,7 +363,7 @@ function scanArcPath(startDeg, endDeg, radius = SCAN_RING_R) {
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
-function ScanHeadGuide({ phase, direction = 'center', progress, target, placement }) {
+function ScanHeadGuide({ phase, direction = 'center', progress, target, placement, awaitingTurn = false }) {
   const total = target || SCAN_SAMPLES_PER_PHASE;
   const dir = SCAN_DIR_POS[direction] || SCAN_DIR_POS.center;
   const style = placement
@@ -396,8 +396,11 @@ function ScanHeadGuide({ phase, direction = 'center', progress, target, placemen
           const isDone = count >= total;
           const isActive = phase === seg.key;
           const stateClass = isDone ? 'is-done' : isActive ? 'is-active' : 'is-pending';
+          // The head still has to turn to this side: the segment for that side
+          // pulses green so the direction reads at a glance.
+          const isAwaitingTurn = awaitingTurn && isActive && (seg.key === 'left' || seg.key === 'right');
           return (
-            <g key={seg.key} className={`skin-scan-seg ${stateClass}`}>
+            <g key={seg.key} className={`skin-scan-seg ${stateClass}${isAwaitingTurn ? ' is-awaiting-turn' : ''}`}>
               <path className="skin-scan-seg-track" d={scanArcPath(seg.start, seg.end)} />
               {fraction > 0 && (
                 <path
@@ -2508,6 +2511,11 @@ function App({
     ? computeGuidePlacement(scanState.guide, videoRef.current, guideHost)
     : null;
 
+  // A side turn is still ahead of the visitor (phase left / right, head not yet
+  // turned into that phase's yaw range) → the matching ring segment pulses green.
+  const scanAwaitingTurn =
+    (scanGuidePhase === 'left' || scanGuidePhase === 'right') && !scanState.poseInRange;
+
   const scanHud = scanActive && (
     <div className="tone-scan-gate tone-scan-gate--guide" role="dialog" aria-label="Skin tone scan">
       <ScanHeadGuide
@@ -2516,19 +2524,17 @@ function App({
         progress={scanState.progress}
         target={scanState.target}
         placement={guidePlacement}
+        awaitingTurn={scanAwaitingTurn}
       />
+      {scanWarning && (
+        <p key={`w-${scanWarning}`} className="skin-scan-float-hint skin-scan-light-hint skin-scan-light-hint--corner">
+          ⚠ {scanWarning}
+        </p>
+      )}
       <div className="skin-scan-bottom">
-        {scanWarning && (
-          <p key={`w-${scanWarning}`} className="skin-scan-float-hint skin-scan-light-hint">
-            ⚠ {scanWarning}
-          </p>
-        )}
         <p key={scanPromptText} className="skin-scan-float-hint skin-scan-prompt">
           {scanPromptText}
         </p>
-        <button type="button" className="skin-scan-cancel-link" onClick={resetSkinScan}>
-          Cancel
-        </button>
       </div>
     </div>
   );

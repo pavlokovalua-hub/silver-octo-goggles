@@ -65,6 +65,7 @@ export const IDLE_SCAN_STATE = {
   progress: { center: 0, left: 0, right: 0 },
   yaw: 0,
   direction: 'center',
+  poseInRange: false,
   guide: null,
   title: PHASE_COPY.idle.title,
   prompt: PHASE_COPY.idle.prompt,
@@ -738,6 +739,8 @@ export function createSkinScanSession(options = {}) {
       progress: progress(),
       yaw: round(lastYaw, 3),
       direction: headDirection,
+      /** True while the measured head pose sits inside the active phase's yaw range. */
+      poseInRange: isYawInPhase(phase, lastYaw),
       guide: guideSnapshot(),
       title: copy.title,
       prompt: copy.prompt,
@@ -760,6 +763,7 @@ export function createSkinScanSession(options = {}) {
       snap.faceLost ? 1 : 0,
       snap.lighting?.warning || '',
       headDirection,
+      snap.poseInRange ? 1 : 0,
     ].join('|');
     const guideKey = guideBox
       ? `${Math.round(guideBox.cx * 200)},${Math.round(guideBox.cy * 200)},${Math.round(guideBox.height * 200)}`

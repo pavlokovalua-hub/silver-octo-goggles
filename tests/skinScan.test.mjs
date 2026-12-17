@@ -624,5 +624,39 @@ check('recommendations are derived from the final classified tone', () => {
   assert.ok(foundationLab.L >= analysis.lab.L - 1, 'no darkening step in the recommendation swatch');
 });
 
+check('scan session: poseInRange tells the UI when a head turn is still awaited', () => {
+  const pixels = makePixels(320, 240, { r: 214, g: 170, b: 140 });
+  const session = createSkinScanSession({ samplesPerPhase: 2 });
+  session.start();
+  const feed = (yaw, now) =>
+    session.tryFrame({ landmarks: makeLandmarks({ yaw }), width: 320, height: 240, now, readPixels: () => pixels });
+
+  // Center phase: facing the camera is in range, a turned head is not.
+  let snap = feed(0, 16);
+  assert.equal(snap.poseInRange, true);
+  snap = feed(0.4, 32);
+  assert.equal(snap.poseInRange, false);
+
+  // Complete the center phase, then the head is still straight → left turn awaited.
+  let time = 500;
+  for (let i = 0; i < 40 && session.getState().phase !== 'left'; i += 1) {
+    time += 100;
+    feed(0, time);
+  }
+  assert.equal(session.getState().phase, 'left');
+  snap = feed(0, time + 100);
+  assert.equal(snap.poseInRange, false, 'phase left while facing the camera → pulse the left segment');
+  // Turned far enough to the left → in range (the highlight stops).
+  feed(0.3, time + 200);
+  snap = feed(0.3, time + 300);
+  assert.equal(snap.poseInRange, true);
+  // Turned back to the center → the turn is awaited again.
+  snap = feed(0, time + 400);
+  assert.equal(snap.poseInRange, false);
+  // Idle snapshot keeps the field for the UI.
+  session.reset();
+  assert.equal(session.getState().poseInRange, false);
+});
+
 console.log(`\n${passed} checks passed`);
 
