@@ -121,8 +121,8 @@ URL: `https://pavlokovalua-hub.github.io/silver-octo-goggles/?skin-scan-first=1`
 
 When enabled (and not in single-product preview), the widget **does not show the bottom controls at first**:
 no tone buttons / dock, no auto-match / share buttons. Instead a gate card offers a single
-**“Start skin tone scan”** button. The button samples the skin from the camera over several frames, detects the
-average **skin colour** and reports it (`autoMatch: { hex, r, g, b, ts }` in the state snapshot and a
+**“Start skin tone scan”** button. The button runs the 3-angle scan (facing forward → turn left → turn right),
+detects the **skin colour + CIELAB colourimetry** and reports it (`autoMatch` in the state snapshot and a
 `tryon:skintone` event); only **after** a successful detection do the regular controls appear. The widget also
 previews that colour on the skin layer. If the scan fails (no face / too dark), an error is shown and the gate stays.
 
@@ -134,6 +134,52 @@ The same flag can be passed as an HTML attribute on the web component:
 
 Prefer launching with a known product + tone (no gate)? Omit `skin-scan-first` and pass the SKUs as usual.
 
+### Multi-angle skin scan (centre → left → right)
+
+The **Auto Match** button and the `skin-scan-first` gate share one scan engine (`src/skinScan.js` +
+`src/skinColorimetry.js`):
+
+- **Mirror-aware head yaw** — nose tip (landmark 1) offset from the outer-face midpoint (234 ↔ 454),
+  divided by face width. Output convention is physical: `yaw > 0` = the user turned to **their own left**
+  (`Turn Left` phase), `yaw < 0` = **their own right** (`Turn Right`). MediaPipe landmarks are in the raw
+  (unmirrored) camera frame while the preview is mirrored with `scaleX(-1)`; passing `isMirrored` flips the
+  sign for callers feeding mirrored coordinates. Center threshold `|yaw| < 0.12`; turns require
+  `|yaw| ≥ 0.18` (≤ 0.68).
+- **Pose stability** — frames with a sudden yaw jump (`> 0.28`) or face-width change (`> 28%`) are rejected;
+  a sample is only buffered after 2 consecutive quiet frames, ≥ 70 ms apart, while yaw stays in the active
+  phase's range. Target: **18 valid samples per phase** (15–25).
+- **ROI sampling** — forehead middle band (avoids hair/eyebrows) and inner cheek boxes (clear of the contour).
+  On a head turn the far cheek narrows and shifts toward the face centre; the forehead narrows toward the
+  nose. Per ROI: transparent pixels (alpha < 128) and clipped highlights (any channel ≥ 250) are skipped,
+  absolute luminance is bounded to `[30, 235]`, then the ROI is anchored on its **better-lit skin cluster**
+  (60th luminance percentile) and pixels outside `anchor × [0.82, 1.24]` are dropped before averaging R/G/B.
+  This rejects one-sided shadows / brows / hair / stubble instead of averaging them in.
+- **Lighting quality & frame weighting** — forehead + both cheeks are compared in L*: a spread > 12 L* flags
+  uneven/side light; clipped highlights (>30% highlight rejection / >20% saturated channels / L* > 92) flag
+  glare. Regions are weighted against the **brightest clean region**, so a shadowed side never outweighs the
+  well-lit one. Across frames, samples are weighted by `lighting.score × exposure` where exposure decays
+  cubically for frames darker than 95% of the scan's own well-lit L* reference (80th percentile of
+  non-overexposed frames) — shadowed frames fade out, while deep skin tones (whose frames share the same
+  reference) keep full weight. Samples far from the weighted mean are dropped and the mean is recomputed.
+  Warnings surface in the scan HUD and the result block.
+- **Colourimetry** — sRGB → linear → XYZ (D65) → CIELAB `L*, a*, b*` (and back for swatches),
+  **ITA° = atan2(L* − 50, b*) × 180/π** → depth band (`Very light` … `Deep`), primary undertone
+  (`Warm` / `Cool` / `Neutral` / `Olive`) and nuance (`golden-warm`, `peachy-warm`, `rosy-cool`,
+  `balanced-neutral`, `neutral-olive`, `warm-olive`).
+- **Scan overlay** — the face oval + 3-segment ring is fitted to the detected face (calibrated on the first
+  frame, then re-centred/resized only past a deadband with a slow EMA, so turns and quick moves never shake
+  it). Ring stages: Center (top), Turn Left (bottom-left), Turn Right (bottom-right) — pending segments stay
+  muted, the active segment is highlighted and fills with valid samples, completed segments turn solid pink.
+  A discrete direction badge (hysteresis: `|yaw| ≥ 0.15` → left/right, `< 0.09` → center) points left / right
+  / center and glides between slots on state changes instead of jittering with every yaw change. Mirror
+  preview: the user's own left is screen-left. Crisp prompts (“Look straight ahead”, “Turn slightly to your
+  left/right”) sit in floating pills at the bottom edge, with a separate brief lighting hint pill when needed
+  and a small **Cancel** link.
+- **Reported result** — the detected colour + colourimetry (`lab`, `ita`, `tone`, `undertone`,
+  `undertoneType`, `undertoneLabel`, plus the computed `recommendations` object) is returned in the scan
+  result / state snapshot for hosts; the in-widget completion feedback stays the existing minimal
+  “Skin Tone Detected!” swatch + hex chip.
+
 ---
 
 ## Skin tone detection → host product matching
@@ -142,9 +188,10 @@ The widget **does not choose products** — auto tone detection returns the dete
 page runs its own shade matcher (e.g. Aura Atelier's multi-brand top-3-per-brand matcher) and sends the chosen
 product colour back via `applyColor(...)`.
 
-- state snapshot `autoMatch`: `{ hex, r, g, b, ts }` — the last detected skin colour (`null` before any detection);
-- DOM event **`tryon:skintone`** (`bubbles: true`, `composed: true`): `detail = { hex, r, g, b, ts }`, fired when a
-  new skin colour is detected (so the host can pick matching products immediately);
+- state snapshot `autoMatch`: `{ hex, r, g, b, ts }` — plus optional additive colourimetry
+  `{ lab: { L, a, b }, ita, tone, undertone, undertoneType, undertoneLabel }` (`null` before any detection);
+- DOM event **`tryon:skintone`** (`bubbles: true`, `composed: true`): `detail = { hex, r, g, b, ts, lab, ita, tone, undertone, undertoneType, undertoneLabel }`,
+  fired when a new skin colour is detected (so the host can pick matching products immediately);
 - the widget previews the detected colour on the skin layer until a product colour is applied from outside.
 
 ### `applyColor(target, color)` — host → widget colour API

@@ -953,6 +953,132 @@ virtual-try-on.vto-mobile .desktop-layout {
   color: #fca5a5;
 }
 
+/* ===== MULTI-ANGLE SKIN SCAN — face-fitted oval + 3-segment ring + hints ===== */
+.tone-scan-gate--guide {
+  align-items: center;
+  padding: 0;
+}
+
+/* Face oval + segmented ring. Default = centred fallback; once the scan session
+   reports the face box, inline left/top/width/height anchor it around the face
+   and these transitions keep every change smooth. */
+.skin-scan-guide {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  height: min(64%, 500px);
+  aspect-ratio: 1 / 1;
+  max-width: 86%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.skin-scan-guide.is-anchored {
+  max-width: none;
+  transition: left 0.35s ease, top 0.35s ease, width 0.35s ease, height 0.35s ease;
+}
+.skin-scan-guide svg { display: block; width: 100%; height: 100%; overflow: visible; }
+
+.skin-scan-oval {
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 3;
+  fill: rgba(255, 255, 255, 0.035);
+  filter: drop-shadow(0 2px 12px rgba(0, 0, 0, 0.4));
+}
+
+/* Ring segments: muted pending · highlighted active + fill · solid completed */
+.skin-scan-seg-track {
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 6;
+  stroke-linecap: round;
+  fill: none;
+  transition: stroke 0.25s ease;
+}
+.skin-scan-seg.is-active .skin-scan-seg-track { stroke: rgba(255, 255, 255, 0.3); }
+.skin-scan-seg.is-done .skin-scan-seg-track { stroke: rgba(244, 114, 182, 0.4); }
+
+.skin-scan-seg-fill {
+  stroke: url(#scanRingGradient);
+  stroke-width: 6;
+  stroke-linecap: round;
+  fill: none;
+  filter: drop-shadow(0 0 6px rgba(192, 132, 244, 0.55));
+}
+.skin-scan-seg.is-done .skin-scan-seg-fill {
+  stroke: #f472b6;
+  filter: drop-shadow(0 0 6px rgba(244, 114, 182, 0.45));
+}
+
+/* Direction badge: discrete left / center / right (glides between slots) */
+.skin-scan-dir {
+  transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.skin-scan-arrow-bg {
+  fill: rgba(14, 12, 24, 0.62);
+  stroke: rgba(244, 114, 182, 0.75);
+  stroke-width: 1.5;
+}
+.skin-scan-arrow-icon { fill: #f9a8d4; }
+.skin-scan-align-ring { fill: none; stroke: #f9a8d4; stroke-width: 1.6; }
+.skin-scan-align-dot { fill: #f9a8d4; }
+
+/* Floating prompt pills along the bottom edge */
+.skin-scan-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: clamp(18px, 5%, 40px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.skin-scan-float-hint {
+  margin: 0;
+  max-width: min(92%, 420px);
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(12, 12, 20, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.1px;
+  text-align: center;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  animation: scanHintFade 0.25s ease;
+}
+.skin-scan-light-hint {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 14px;
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(40, 12, 16, 0.55);
+}
+@keyframes scanHintFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.skin-scan-cancel-link {
+  pointer-events: auto;
+  padding: 4px 10px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  -webkit-tap-highlight-color: transparent;
+}
+.skin-scan-cancel-link:hover { color: #fff; }
+virtual-try-on.vto-mobile .skin-scan-guide { top: 42%; height: min(56%, 360px); }
+
 /* ===== AUTO-MATCH INSTRUCTION POPUP ===== */
 .auto-match-popup-overlay {
   position: fixed;

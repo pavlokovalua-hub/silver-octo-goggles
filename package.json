@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "build:element": "npx vite build --config vite.lib.config.js"
+    "build:element": "npx vite build --config vite.lib.config.js",
+    "test": "node tests/skinScan.test.mjs"
   },
   "keywords": [],
   "author": "",

@@ -151,8 +151,9 @@ class VirtualTryOnElement extends HTMLElement {
    *   `tryon:ready`    — once, with the initial state snapshot (detail = state)
    *   `tryon:change`   — every time the user (or a host call) changes the selection
    *   `tryon:skintone` — when auto-match detects a new skin colour:
-   *                      detail = { hex, r, g, b } (the widget returns the COLOUR only;
-   *                      product matching is done by the host)
+   *                      detail = { hex, r, g, b, ts, lab, ita, tone, undertone,
+   *                      undertoneType, undertoneLabel } (the widget returns the
+   *                      COLOUR + colourimetry only; product matching is done by the host)
    * The snapshot contains the dataset SKU + colour + visibility of every layer,
    * the tuning values, the mode and the last auto-match result (`autoMatch`).
    * ______________________________

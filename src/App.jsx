@@ -8,6 +8,8 @@ import {
   rgbStrToHex,
   rgbToHex,
 } from './foundationMath.js';
+import { analyzeSkinLab, rgbToLab } from './skinColorimetry.js';
+import { IDLE_SCAN_STATE, SCAN_SAMPLES_PER_PHASE, createSkinScanSession } from './skinScan.js';
 import foundationsData from './datasets/foundations.json';
 import blushData from './datasets/blush.json';
 import lipsticksData from './datasets/lipsticks.json';
@@ -70,12 +72,12 @@ const BLUSH_RIGHT = [345, 346, 347, 348, 349, 350, 357, 280, 425, 279, 339, 423,
 const LEFT_IRIS = [468, 469, 470, 471, 472];
 const RIGHT_IRIS = [473, 474, 475, 476, 477];
 
-// ─────── Skin sampling landmarks for auto-foundation matching ───────
-// Лендмарки на чистій шкірі (щоки, лоб) для забору зразків кольору
-const SKIN_CHEEK_LEFT = [50, 205, 213, 216, 217, 49, 206, 207, 208, 209];
-const SKIN_CHEEK_RIGHT = [280, 425, 426, 436, 279, 422, 423, 424, 266];
-const SKIN_FOREHEAD = [109, 67, 108, 10, 337, 299, 338, 297];
-const SKIN_SAMPLE_GROUPS = [SKIN_CHEEK_LEFT, SKIN_CHEEK_RIGHT, SKIN_FOREHEAD];
+// ─────── Multi-angle skin scan ───────
+// Forehead / cheek sampling zones, mirror-aware yaw, trimmed ROI sampling,
+// CIELAB colourimetry and the center → left → right phase machine all live
+// in ./skinScan.js + ./skinColorimetry.js.
+const AUTO_MATCH_NOTIFICATION_MS = 7000;
+
 // Внутрішній контур рота (простір між губами — зуби, порожнина рота)
 const MOUTH_INTERIOR = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95, 78];
 
@@ -214,6 +216,13 @@ function buildTryOnState(s) {
           g: s.autoMatchResult.g,
           b: s.autoMatchResult.b,
           ts: s.autoMatchResult.ts ?? null,
+          // Additive colourimetry (hosts that only read hex/r/g/b keep working)
+          lab: s.autoMatchResult.lab ?? null,
+          ita: s.autoMatchResult.ita ?? null,
+          tone: s.autoMatchResult.toneLabel ?? null,
+          undertone: s.autoMatchResult.undertone ?? null,
+          undertoneType: s.autoMatchResult.undertoneType ?? null,
+          undertoneLabel: s.autoMatchResult.undertoneLabel ?? null,
         }
       : null,
   };
@@ -304,74 +313,153 @@ function strokePath(ctx, landmarks, indices, fw, fh) {
   if (first) ctx.lineTo(first.x * fw, first.y * fh);
 }
 
-// ─────── Auto-foundation match: sample skin from video, then recommend top 3 per brand ───────
+// ─────── Multi-angle skin scan: raw video pixel reader ───────
+// The scan session calls this lazily (only when a frame is actually sampled)
+// so the full-frame read never runs on every FaceMesh callback.
 let _skinSampleCanvas = null;
 
-// Повертає усереднений колір шкіри { r, g, b } з поточного кадру (або null, якщо зразків мало)
-function sampleSkinToneFromVideo(videoEl, landmarks, w, h) {
-  if (!videoEl || !landmarks || w <= 0 || h <= 0) return null;
-
-  // Малюємо поточний кадр на кешованому канвасі
+function readVideoPixels(videoEl, w, h) {
+  if (!videoEl || w <= 0 || h <= 0) return null;
   if (!_skinSampleCanvas) _skinSampleCanvas = document.createElement('canvas');
   if (_skinSampleCanvas.width !== w) _skinSampleCanvas.width = w;
   if (_skinSampleCanvas.height !== h) _skinSampleCanvas.height = h;
-  const tempCtx = _skinSampleCanvas.getContext('2d', { willReadFrequently: true });
-  tempCtx.drawImage(videoEl, 0, 0, w, h);
-  const imageData = tempCtx.getImageData(0, 0, w, h).data;
-
-  // Збираємо зразки з КОЖНОЇ групи окремо, щоб виявити затінені ділянки
-  // Кожна група: { samples: [{r,g,b}], avgLum: number }
-  const groupResults = [];
-  for (const group of SKIN_SAMPLE_GROUPS) {
-    const groupSamples = [];
-    for (const idx of group) {
-      const lm = landmarks[idx];
-      if (!lm) continue;
-      const px = Math.round(lm.x * w);
-      const py = Math.round(lm.y * h);
-      if (px < 0 || px >= w || py < 0 || py >= h) continue;
-      const pos = (py * w + px) * 4;
-      const r = imageData[pos];
-      const g = imageData[pos + 1];
-      const b = imageData[pos + 2];
-      // Фільтруємо надто темні/світлі пікселі (тіні/відблиски)
-      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (lum < 40 || lum > 240) continue;
-      groupSamples.push({ r, g, b });
-    }
-    if (groupSamples.length < 2) continue; // недостатньо зразків у групі
-
-    // Середня яскравість групи
-    let sumLum = 0;
-    for (const s of groupSamples) {
-      sumLum += 0.299 * s.r + 0.587 * s.g + 0.114 * s.b;
-    }
-    groupResults.push({
-      samples: groupSamples,
-      avgLum: sumLum / groupSamples.length,
-    });
+  const ctx = _skinSampleCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(videoEl, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
+  } catch (e) {
+    return null; // frame not ready yet — the session simply skips this tick
   }
+}
 
-  if (groupResults.length === 0) return null;
+// ─────── Scan guide: face-fitted oval + 3-segment ring + direction badge ───────
+// Ring stages: Center (top), Turn Left (left-bottom) and Turn Right (right-bottom).
+// Each segment fills with valid samples. The direction badge is discrete (left /
+// center / right, hysteresis in skinScan.js) and glides smoothly between slots.
+const SCAN_RING_CX = 160;
+const SCAN_RING_CY = 160;
+const SCAN_RING_R = 134;
+const SCAN_RING_SEGMENTS = [
+  { key: 'center', start: -52, end: 52 },
+  { key: 'right', start: 64, end: 176 },
+  { key: 'left', start: 184, end: 296 },
+];
+const SCAN_DIR_POS = {
+  left: { x: 53, y: 160 },
+  center: { x: 160, y: 42 },
+  right: { x: 267, y: 160 },
+};
 
-  // Усереднюємо ВСІ групи, а не тільки найяскравіші.
-  // Це дає більш природний, усереднений тон шкіри замість
-  // цілеспрямованого висвітлення по максимуму.
-  const selectedSamples = groupResults.flatMap(gr => gr.samples);
+function scanPolar(angleDeg, radius = SCAN_RING_R) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return { x: SCAN_RING_CX + radius * Math.cos(rad), y: SCAN_RING_CY + radius * Math.sin(rad) };
+}
 
-  if (selectedSamples.length < 3) return null;
+function scanArcPath(startDeg, endDeg, radius = SCAN_RING_R) {
+  const start = scanPolar(startDeg, radius);
+  const end = scanPolar(endDeg, radius);
+  const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
 
-  // Усереднюємо зразки
-  let avgR = 0, avgG = 0, avgB = 0;
-  for (const s of selectedSamples) {
-    avgR += s.r;
-    avgG += s.g;
-    avgB += s.b;
-  }
-  avgR = Math.round(avgR / selectedSamples.length);
-  avgG = Math.round(avgG / selectedSamples.length);
-  avgB = Math.round(avgB / selectedSamples.length);
-  return { r: avgR, g: avgG, b: avgB };
+function ScanHeadGuide({ phase, direction = 'center', progress, target, placement }) {
+  const total = target || SCAN_SAMPLES_PER_PHASE;
+  const dir = SCAN_DIR_POS[direction] || SCAN_DIR_POS.center;
+  const style = placement
+    ? {
+        left: `${placement.left}%`,
+        top: `${placement.top}%`,
+        width: `${placement.width}%`,
+        height: `${placement.height}%`,
+      }
+    : undefined;
+  return (
+    <div
+      className={`skin-scan-guide${placement ? ' is-anchored' : ''}`}
+      style={style}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 320 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="scanRingGradient" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f9a8d4" />
+            <stop offset="100%" stopColor="#a855f7" />
+          </linearGradient>
+        </defs>
+
+        <ellipse className="skin-scan-oval" cx="160" cy="160" rx="82" ry="104" />
+
+        {SCAN_RING_SEGMENTS.map((seg) => {
+          const count = (progress && progress[seg.key]) || 0;
+          const fraction = Math.max(0, Math.min(1, count / total));
+          const isDone = count >= total;
+          const isActive = phase === seg.key;
+          const stateClass = isDone ? 'is-done' : isActive ? 'is-active' : 'is-pending';
+          return (
+            <g key={seg.key} className={`skin-scan-seg ${stateClass}`}>
+              <path className="skin-scan-seg-track" d={scanArcPath(seg.start, seg.end)} />
+              {fraction > 0 && (
+                <path
+                  className="skin-scan-seg-fill"
+                  d={scanArcPath(seg.start, seg.start + (seg.end - seg.start) * Math.max(0.02, fraction))}
+                />
+              )}
+            </g>
+          );
+        })}
+
+        <g
+          className="skin-scan-dir"
+          style={{ transform: `translate(${dir.x}px, ${dir.y}px)` }}
+        >
+          <circle className="skin-scan-arrow-bg" r="15" />
+          {direction === 'left' && (
+            <path className="skin-scan-arrow-icon" d="M-11 0L1-9V-3H12V3H1V9Z" />
+          )}
+          {direction === 'right' && (
+            <path className="skin-scan-arrow-icon" d="M11 0L-1-9V-3H-12V3H-1V9Z" />
+          )}
+          {direction === 'center' && (
+            <>
+              <circle className="skin-scan-align-ring" r="4.5" />
+              <circle className="skin-scan-align-dot" r="1.6" />
+            </>
+          )}
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+// Map the normalized face box (raw camera frame) onto overlay percentages that
+// match the mirrored, object-fit: cover canvas showing the preview.
+function computeGuidePlacement(guide, videoEl, hostEl) {
+  if (!guide || !videoEl || !hostEl) return null;
+  const vw = videoEl.videoWidth || 0;
+  const vh = videoEl.videoHeight || 0;
+  const W = hostEl.clientWidth || 0;
+  const H = hostEl.clientHeight || 0;
+  if (!vw || !vh || !W || !H) return null;
+  const videoAspect = vw / vh;
+  const hostAspect = W / H;
+  const contentW = hostAspect >= videoAspect ? 1 : videoAspect / hostAspect;
+  const contentH = hostAspect >= videoAspect ? hostAspect / videoAspect : 1;
+  const offX = (1 - contentW) / 2;
+  const offY = (1 - contentH) / 2;
+  const xFrac = 1 - (guide.cx * contentW + offX); // preview is mirrored (scaleX(-1))
+  const yFrac = guide.cy * contentH + offY;
+  const faceWpx = guide.width * contentW * W;
+  const faceHpx = guide.height * contentH * H;
+  // SVG oval is 164/320 wide and 208/320 tall inside the square guide.
+  const rawSize = Math.max(faceWpx / (164 / 320), faceHpx / (208 / 320)) * 1.06;
+  const size = Math.max(120, Math.min(rawSize, Math.min(W, H) * 1.15));
+  return {
+    left: xFrac * 100,
+    top: yFrac * 100,
+    width: (size / W) * 100,
+    height: (size / H) * 100,
+  };
 }
 
 function computeFaceBounds(landmarks) {
@@ -581,6 +669,10 @@ function App({
   const [toneGatePending, setToneGatePending] = useState(initialToneGate);
   const [toneScanning, setToneScanning] = useState(false);
   const [toneScanError, setToneScanError] = useState(null);
+  // ── Multi-angle skin scan state (center → left → right → completed) ──
+  const [scanState, setScanState] = useState(IDLE_SCAN_STATE);
+  const scanSessionRef = useRef(null);
+  const scanCallbacksRef = useRef({});
 
   // ───── Auto-foundation match popup handler ─────
   // Спочатку показуємо попап з інструкцією
@@ -603,35 +695,10 @@ function App({
     setShowAutoMatchPopup(false);
   };
 
-  // ───── Auto-foundation match handler ─────
+  // ───── Auto-foundation match handler (3-angle scan) ─────
   const handleAutoMatchInternal = () => {
-    const video = videoRef.current;
-    if (!video || !canvasRef.current) return;
     if (lowLightWarningRef.current) return;
-
-    setAutoMatching(true);
-    setShowAutoMatch(false);
-
-    // Невелика затримка, щоб кадр встиг оновитись
-    setTimeout(async () => {
-      try {
-        const skin = await collectToneScanSamples({ frames: 6, intervalMs: 100 });
-        if (skin) {
-          applyDetectedSkinColor(skin);
-        } else {
-          setAutoMatchResult(null);
-          setShowAutoMatch(true);
-          if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
-          autoMatchTimerRef.current = setTimeout(() => {
-            setShowAutoMatch(false);
-          }, 3000);
-        }
-      } catch (e) {
-        console.error('Auto match error:', e);
-      } finally {
-        setAutoMatching(false);
-      }
-    }, 300);
+    startSkinScan();
   };
 
   const [cameraSupported, setCameraSupported] = useState(true);
@@ -655,64 +722,120 @@ function App({
   // Кешовані дані computeFaceBounds (одна обчислення на кадр)
   const _cachedBoundsRef = useRef(null);
 
-  // ───── Auto-match / skin-scan helpers ─────
-  // The widget detects the skin colour and reports it (state snapshot `autoMatch`
-  // + `tryon:skintone` event). It also previews that colour on the skin layer;
-  // the host (aura-atelier) matches the product and can override it via `applyColor`.
-  const applyDetectedSkinColor = (skin) => {
-    if (!skin) return;
-    const hex = typeof skin.hex === 'string' ? normalizeColor(skin.hex) : rgbToHex(skin);
+  // ───── Multi-angle skin scan helpers ─────
+  // The widget detects the skin colour + colourimetry and reports it (state
+  // snapshot `autoMatch` + `tryon:skintone`). It also previews that colour on
+  // the skin layer; the host (aura-atelier) matches the product and can
+  // override it via `applyColor`.
+  const applyDetectedSkinColor = (detected) => {
+    if (!detected) return;
+    const hex = typeof detected.hex === 'string' ? normalizeColor(detected.hex) : rgbToHex(detected);
     if (!hex) return;
-    const rgb = hexToRgb(hex) || skin;
+    const rgb =
+      detected.rgb && detected.rgb.r != null
+        ? {
+            r: Math.round(detected.rgb.r),
+            g: Math.round(detected.rgb.g),
+            b: Math.round(detected.rgb.b),
+          }
+        : hexToRgb(hex) ||
+          (detected.r != null
+            ? { r: Math.round(detected.r), g: Math.round(detected.g), b: Math.round(detected.b) }
+            : null);
+    if (!rgb) return;
+
+    // Old callers pass only an RGB triple → derive the full colourimetry here.
+    const analysis = detected.lab && detected.ita != null ? detected : analyzeSkinLab(rgbToLab(rgb));
+    const result = {
+      hex,
+      r: rgb.r,
+      g: rgb.g,
+      b: rgb.b,
+      ts: Date.now(),
+      lab: analysis.lab ?? null,
+      chroma: analysis.chroma ?? null,
+      hue: analysis.hue ?? null,
+      ita: analysis.ita ?? null,
+      toneLevel: analysis.toneLevel ?? null,
+      toneLabel: analysis.toneLabel ?? null,
+      undertone: analysis.undertone ?? null,
+      undertoneType: analysis.undertoneType ?? null,
+      undertoneLabel: analysis.undertoneLabel ?? null,
+      undertoneReason: analysis.undertoneReason ?? null,
+      recommendations: analysis.recommendations ?? null,
+      lighting: detected.lighting ?? null,
+      progress: detected.progress ?? null,
+    };
+
     setFoundationColor(hex);
     setShowFoundation(true);
-    setAutoMatchResult({ hex, r: rgb.r, g: rgb.g, b: rgb.b, ts: Date.now() });
+    setAutoMatchResult(result);
     setShowAutoMatch(true);
     if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
-    autoMatchTimerRef.current = setTimeout(() => setShowAutoMatch(false), 7000);
+    autoMatchTimerRef.current = setTimeout(() => setShowAutoMatch(false), AUTO_MATCH_NOTIFICATION_MS);
   };
 
-  // Усереднюємо колір шкіри за кількома кадрами (стабільніше за один кадр)
-  const collectToneScanSamples = async ({ frames = 8, intervalMs = 100 } = {}) => {
-    const samples = [];
-    for (let i = 0; i < frames; i++) {
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
-      const lm = latestLandmarksRef.current;
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!lm || !video || !canvas || !canvas.width || !canvas.height) continue;
-      const sample = sampleSkinToneFromVideo(video, lm, canvas.width, canvas.height);
-      if (sample) samples.push(sample);
+  const ensureScanSession = () => {
+    if (!scanSessionRef.current) {
+      scanSessionRef.current = createSkinScanSession({
+        samplesPerPhase: SCAN_SAMPLES_PER_PHASE,
+        // The preview <canvas> is mirrored for comfort with CSS `scaleX(-1)`,
+        // but FaceMesh analyses the raw camera frames — the landmarks are NOT
+        // mirrored. `isMirrored: true` would flip the yaw sign for mirrored
+        // landmark coordinates (yaw > 0 = the user's own left).
+        isMirrored: false,
+        onUpdate: (snapshot) => scanCallbacksRef.current.onUpdate?.(snapshot),
+        onComplete: (result) => scanCallbacksRef.current.onComplete?.(result),
+      });
     }
-    if (samples.length === 0) return null;
-    const n = samples.length;
-    return {
-      r: Math.round(samples.reduce((sum, s) => sum + s.r, 0) / n),
-      g: Math.round(samples.reduce((sum, s) => sum + s.g, 0) / n),
-      b: Math.round(samples.reduce((sum, s) => sum + s.b, 0) / n),
-    };
+    return scanSessionRef.current;
   };
 
-  // ── skin-scan-first: кнопка "Start skin tone scan" у гейті ──
-  const handleToneScan = async () => {
-    if (toneScanning) return;
+  const handleScanUpdate = (snapshot) => {
+    setScanState(snapshot);
+    if (snapshot.error) setToneScanError(snapshot.error);
+  };
+
+  const handleScanComplete = (result) => {
+    setToneScanning(false);
+    setAutoMatching(false);
+    if (!result) {
+      setToneScanError('Could not read your skin tone. Face the camera in even light and try again.');
+      return;
+    }
+    applyDetectedSkinColor(result);
+    setToneGatePending(false);
+  };
+
+  // Keep the session callbacks fresh even though the session is created once.
+  scanCallbacksRef.current = { onUpdate: handleScanUpdate, onComplete: handleScanComplete };
+
+  const startSkinScan = () => {
     if (lowLightWarningRef.current) {
       setToneScanError('Poor lighting — add more light and try again.');
       return;
     }
-    setToneScanning(true);
     setToneScanError(null);
-    try {
-      const skin = await collectToneScanSamples();
-      if (!skin) {
-        setToneScanError('Could not read your skin tone. Face the camera in even light and try again.');
-        return;
-      }
-      applyDetectedSkinColor(skin);
-      setToneGatePending(false);
-    } finally {
-      setToneScanning(false);
-    }
+    setShowAutoMatch(false);
+    if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
+    setToneScanning(true);
+    setAutoMatching(true);
+    ensureScanSession().start();
+  };
+
+  const resetSkinScan = () => {
+    if (scanSessionRef.current) scanSessionRef.current.reset();
+    else setScanState(IDLE_SCAN_STATE);
+    setToneScanning(false);
+    setAutoMatching(false);
+    setToneScanError(null);
+    setShowAutoMatch(false);
+  };
+
+  // ── skin-scan-first: кнопка "Start skin tone scan" у гейті ──
+  const handleToneScan = () => {
+    if (toneScanning) return;
+    startSkinScan();
   };
 
 
@@ -826,6 +949,8 @@ function App({
         cameraRef.current = null;
       }
       faceMeshRef.current = null;
+      if (scanSessionRef.current) scanSessionRef.current.reset();
+      if (autoMatchTimerRef.current) clearTimeout(autoMatchTimerRef.current);
     };
 
   }, []);
@@ -1187,6 +1312,23 @@ function App({
       const smoothed = smoothLandmarks(rawLandmarks);
       latestLandmarksRef.current = smoothed;
 
+      // ── Multi-angle skin scan: feed raw landmarks; pixels are read lazily
+      //    inside the session only on frames that pass pose checks ──
+      const scanSession = scanSessionRef.current;
+      if (scanSession && scanSession.isActive()) {
+        try {
+          scanSession.tryFrame({
+            landmarks: rawLandmarks,
+            width,
+            height,
+            now: performance.now(),
+            readPixels: () => readVideoPixels(videoRef.current, width, height),
+          });
+        } catch (error) {
+          console.warn('Skin scan frame error:', error);
+        }
+      }
+
       // ── Малюємо макіяж тільки якщо достатньо світла ──
       if (!lowLightWarningRef.current) {
         drawMakeup(canvasCtx, smoothed, state, width, height);
@@ -1197,6 +1339,8 @@ function App({
       latestLandmarksRef.current = null;
       smoothedLandmarksRef.current = null;
       isFirstFrameRef.current = true;
+      const scanSession = scanSessionRef.current;
+      if (scanSession && scanSession.isActive()) scanSession.noteNoFace();
     }
 
     // ── Перевіряємо якість кожні 15 кадрів ──
@@ -2321,38 +2465,72 @@ function App({
     </div>
   );
 
-  // ───── Shared auto-match notification (detected skin colour) ─────
-  const autoMatchNotification = showAutoMatch && (
+  // ───── Shared auto-match notification (minimal toast — colourimetry stays in the data) ─────
+  const autoMatchNotification = showAutoMatch && autoMatchResult && (
     <div className="auto-match-notification" onClick={() => setShowAutoMatch(false)}>
       <div className="auto-match-content">
         <div className="auto-match-head">
           <div className="auto-match-icon">✨</div>
           <div className="auto-match-heading">
-            {autoMatchResult ? (
-              <>
-                <div className="auto-match-title">Skin Tone Detected!</div>
-                <div className="auto-match-detail">
-                  <span className="auto-match-swatch" style={{ backgroundColor: autoMatchResult.hex }} />
-                  <span>{autoMatchResult.hex}</span>
-                </div>
-              </>
-            ) : (
-              <div className="auto-match-title">Could not read your skin tone — try again</div>
-            )}
+            <div className="auto-match-title">Skin Tone Detected!</div>
+            <div className="auto-match-detail">
+              <span className="auto-match-swatch" style={{ backgroundColor: autoMatchResult.hex }} />
+              <span>{autoMatchResult.hex}</span>
+            </div>
           </div>
         </div>
       </div>
     </div>
   );
 
+  // ───── Scan overlay: face oval + 3-segment ring + arrows + floating prompts ─────
+  const scanActive =
+    scanState.phase === 'center' || scanState.phase === 'left' || scanState.phase === 'right';
+  const scanGuidePhase =
+    scanState.phase === 'left' ? 'left' : scanState.phase === 'right' ? 'right' : 'center';
+  const scanWarning = scanState.lighting?.warning || null;
+  // Ignore the one-frame "Hold still…" settling hint so the prompt doesn't flicker.
+  const scanTransientHint =
+    scanState.hint && scanState.hint !== 'Hold still…' ? scanState.hint : null;
+  const scanPromptText = scanTransientHint || scanState.prompt || '';
+  const guideHost = videoRef.current ? videoRef.current.parentElement : null;
+  const guidePlacement = scanActive
+    ? computeGuidePlacement(scanState.guide, videoRef.current, guideHost)
+    : null;
+
+  const scanHud = scanActive && (
+    <div className="tone-scan-gate tone-scan-gate--guide" role="dialog" aria-label="Skin tone scan">
+      <ScanHeadGuide
+        phase={scanGuidePhase}
+        direction={scanState.direction || 'center'}
+        progress={scanState.progress}
+        target={scanState.target}
+        placement={guidePlacement}
+      />
+      <div className="skin-scan-bottom">
+        {scanWarning && (
+          <p key={`w-${scanWarning}`} className="skin-scan-float-hint skin-scan-light-hint">
+            ⚠ {scanWarning}
+          </p>
+        )}
+        <p key={scanPromptText} className="skin-scan-float-hint skin-scan-prompt">
+          {scanPromptText}
+        </p>
+        <button type="button" className="skin-scan-cancel-link" onClick={resetSkinScan}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+
   // ───── skin-scan-first gate: single "Start skin tone scan" button instead of controls ─────
-  const toneScanGate = toneGatePending && !isSingleProductView && (
+  const toneScanGate = toneGatePending && !isSingleProductView && !scanActive && (
     <div className="tone-scan-gate" role="dialog" aria-label="Skin tone detection">
       <div className="tone-scan-gate-card">
         <div className="tone-scan-gate-icon" aria-hidden="true">✨</div>
         <h3 className="tone-scan-gate-title">Detect your skin tone</h3>
         <p className="tone-scan-gate-text">
-          Look straight at the camera in even light. We'll match your foundation shade and unlock the try-on controls.
+          We'll scan your face from three angles — facing forward, then turned left and right — to read your tone, undertone and best shades.
         </p>
         <button
           type="button"
@@ -2377,12 +2555,12 @@ function App({
         <div className={`mobile-layout${isSingleProductView ? ' mobile-layout-single-product' : ''}`}>
           <div className="video-area" />
 
-          {/* Low-light warning — always visible (also in single product mode) */}
-          {lowLightWarning && (
+          {/* Low-light warning — hidden while the scan overlay shows its own hint */}
+          {lowLightWarning && !scanActive && (
             <div className="shadow-warning shadow-warning-overlay"><span>⚠</span> Poor lighting — add more light for accurate shade matching</div>
           )}
 
-          {!isSingleProductView && !toneGatePending && (
+          {!isSingleProductView && !toneGatePending && !scanActive && (
             <>
               {/* ✨ Auto Match Foundation (mobile circular button) */}
               <button
@@ -2464,14 +2642,14 @@ function App({
             <div className={`desktop-video-area ${showSideLighting ? 'has-lighting' : ''}`} />
           </div>
 
-          {/* Low-light warning — always visible (also in single product mode) */}
-          {lowLightWarning && (
+          {/* Low-light warning — hidden while the scan overlay shows its own hint */}
+          {lowLightWarning && !scanActive && (
             <div className="desktop-shadow-warning">
               <span>⚠️</span> Poor lighting — add more light for accurate shade matching
             </div>
           )}
 
-          {!isSingleProductView && !toneGatePending && (
+          {!isSingleProductView && !toneGatePending && !scanActive && (
             <>
 
               {/* ===== macOS-style Dock ===== */}
@@ -2587,6 +2765,9 @@ function App({
       {/* ═══ skin-scan-first gate (start skin tone detection) ═══ */}
       {toneScanGate}
 
+      {/* ═══ Multi-angle skin scan HUD (center → left → right) ═══ */}
+      {scanHud}
+
       {/* ═══ Auto-match instruction popup ═══ */}
       {showAutoMatchPopup && (
         <div className="auto-match-popup-overlay" onClick={cancelAutoMatch}>
@@ -2600,7 +2781,8 @@ function App({
               <ul>
                 <li>Make sure you are in a <strong>well-lit room</strong> with natural or bright light.</li>
                 <li>Avoid <strong>harsh shadows</strong> on your face — neither side should be in shadow.</li>
-                <li>Keep your <strong>head facing straight</strong> toward the camera.</li>
+                <li>Start <strong>facing the camera</strong>, then slowly turn your head to <strong>your left</strong> and <strong>your right</strong> when prompted.</li>
+                <li>Hold each pose still for a moment — sudden moves are skipped automatically.</li>
                 <li>Ensure both the <strong>left and right sides of your face</strong> are evenly lit.</li>
               </ul>
               <div className="auto-match-popup-disclaimer">
