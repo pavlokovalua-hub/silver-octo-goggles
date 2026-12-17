@@ -166,6 +166,9 @@ The **Auto Match** button and the `skin-scan-first` gate share one scan engine (
   **ITA° = atan2(L* − 50, b*) × 180/π** → depth band (`Very light` … `Deep`), primary undertone
   (`Warm` / `Cool` / `Neutral` / `Olive`) and nuance (`golden-warm`, `peachy-warm`, `rosy-cool`,
   `balanced-neutral`, `neutral-olive`, `warm-olive`).
+- **Cache-busting** — the element injects `style.css` next to the bundle and forwards the script URL's query
+  string to it (`virtual-try-on.js?v=…` → `style.css?v=…`), so a host that versions the script URL invalidates
+  the stylesheet too (GitHub Pages serves both with `cache-control: max-age=600`).
 - **Scan overlay** — the face oval + 3-segment ring is fitted to the detected face (calibrated on the first
   frame, then re-centred/resized only past a deadband with a slow EMA, so turns and quick moves never shake
   it). Ring stages: Center (top), Turn Left (bottom-left), Turn Right (bottom-right) — pending segments stay

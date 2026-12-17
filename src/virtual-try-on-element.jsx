@@ -123,6 +123,20 @@ function getScriptDir() {
   return '.';
 }
 
+// Forward the widget script's cache-busting query (e.g. `virtual-try-on.js?v=3`)
+// to the injected stylesheet so a redeploy invalidates both files together.
+function getScriptQuery() {
+  let src = '';
+  if (document.currentScript && document.currentScript.src) {
+    src = document.currentScript.src;
+  } else {
+    const scripts = document.querySelectorAll('script[src*="virtual-try-on"]');
+    if (scripts.length > 0) src = scripts[scripts.length - 1].src;
+  }
+  const q = src.indexOf('?');
+  return q >= 0 ? src.slice(q) : '';
+}
+
 class VirtualTryOnElement extends HTMLElement {
   constructor() {
     super();
@@ -311,9 +325,10 @@ class VirtualTryOnElement extends HTMLElement {
     }
 
     try {
-      // 1. Inject CSS (style.css lives next to virtual-try-on.js)
+      // 1. Inject CSS (style.css lives next to virtual-try-on.js; the script's
+      //    cache-busting query is carried over so both files refresh together)
       const scriptDir = getScriptDir();
-      injectCSS(`${scriptDir}/style.css`);
+      injectCSS(`${scriptDir}/style.css${getScriptQuery()}`);
 
       // 2. Load MediaPipe scripts from CDN
       await Promise.all(MEDIAPIPE_SCRIPTS.map(loadScript));
