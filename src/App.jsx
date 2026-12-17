@@ -10,6 +10,7 @@ import {
 } from './foundationMath.js';
 import { analyzeSkinLab, rgbToLab } from './skinColorimetry.js';
 import { IDLE_SCAN_STATE, SCAN_SAMPLES_PER_PHASE, createSkinScanSession } from './skinScan.js';
+import { QUALITY_CHECK_INTERVAL_FRAMES, analyzeVideoQuality, createLightingGuard } from './videoQuality';
 import foundationsData from './datasets/foundations.json';
 import blushData from './datasets/blush.json';
 import lipsticksData from './datasets/lipsticks.json';
@@ -43,13 +44,10 @@ const FOREHEAD_EXTEND_EYEBROW_OFFSET = 0.01;
 // Lower alpha = smoother but more lag; higher alpha = more responsive but more jitter
 const LANDMARK_SMOOTHING_ALPHA = 1;
 
-// ─────── Константи чутливості детектора якості відео ───────
-// LUMINANCE_THRESHOLD: якщо яскравість пікселя нижче — вважається темним
-// DARK_RATIO_THRESHOLD: якщо відсоток темних пікселів на обличчі вище — недостатньо світла
-// NOISE_GRADIENT_THRESHOLD: якщо середній градієнт між сусідніми пікселями вище — занадто зернисто (високе ISO)
-const LUMINANCE_THRESHOLD = 110;
-const DARK_RATIO_THRESHOLD = 0.35;
-const NOISE_GRADIENT_THRESHOLD = 11;
+// Video exposure / grain thresholds live in `videoQuality.js` (shared with the
+// unit tests). Shown when the video feed is too dark or too grainy (high ISO)
+// to render the product cleanly on the face.
+const LOW_LIGHT_WARNING_TEXT = 'Not enough light for a clear try-on — move to a brighter spot.';
 
 // ─────── Модульні константи (лендмарки) ───────
 const FACE_OVAL = [
@@ -707,6 +705,9 @@ function App({
   const [cameraSupported, setCameraSupported] = useState(true);
   const [lowLightWarning, setLowLightWarning] = useState(false);
   const lowLightWarningRef = useRef(false); // синхронізується з lowLightWarning для використання в onResults (closure)
+  // Гістерезис попередження про освітлення: поганий кадр вмикає одразу,
+  // кілька підряд чистих перевірок потрібні, щоб знову показувати макіяж.
+  const lightingGuardRef = useRef(createLightingGuard());
   const frameCounterRef = useRef(0);
   const latestLandmarksRef = useRef(null);
   const layerCanvasRef = useRef(null);
@@ -1234,8 +1235,8 @@ function App({
     if (topCenter && minX < 1 && maxX > 0 && eyebrowTopY < 1) {
       const faceWidth = maxX - minX;
       const extendRatio = 0.18;
-      const leftX = Math.max(0, (minX - faceWidth * extendRatio)) * sh;
-      const rightX = Math.min(1, (maxX + faceWidth * extendRatio)) * sh;
+      const leftX = Math.max(0, (minX - faceWidth * extendRatio)) * sw;
+      const rightX = Math.min(1, (maxX + faceWidth * extendRatio)) * sw;
       const bottomY = Math.max(0, eyebrowTopY * sh - FOREHEAD_EXTEND_EYEBROW_OFFSET * sh);
       const topY = Math.max(0, topCenter.y * sh - sh * 0.06);
       maskCtx.fillStyle = '#ffffff';
@@ -1250,63 +1251,10 @@ function App({
 
     const frameData = frameCtx.getImageData(0, 0, sw, sh).data;
     const maskData = maskCtx.getImageData(0, 0, sw, sh).data;
-    const n = sw * sh;
 
-    // ════════════════════════════════════════════
-    // ЄДИНИЙ ПРОХІД — одночасно шум + тіні
-    // ════════════════════════════════════════════
-    let darkPixels = 0, totalPixels = 0;
-    let totalGradient = 0, sampleCount = 0;
-    const blockSize = 4;
-    const SW = sw; // локальна копія для швидкості
-
-    for (let i = 0; i < n; i++) {
-      const idx = i * 4;
-      if (maskData[idx + 3] <= 128) continue;
-      totalPixels++;
-
-      // Luminance для тіней
-      const r = frameData[idx];
-      const g = frameData[idx + 1];
-      const b = frameData[idx + 2];
-      const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-      if (luminance < LUMINANCE_THRESHOLD) darkPixels++;
-
-      // Gradient для шуму (кожен blockSize-ий піксель)
-      if (sampleCount === 0 || (i % (blockSize * SW)) < blockSize) {
-        // Вважаємо один піксель з кожного блоку для градієнта
-        const y = Math.floor(i / SW);
-        const x = i % SW;
-        if (y > 0 && y < sh - 1 && x > 0 && x < sw - 1) {
-          let localDiff = 0;
-          let localCount = 0;
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dy === 0 && dx === 0) continue;
-              const ni = ((y + dy) * SW + (x + dx)) * 4;
-              if (maskData[ni + 3] <= 128) continue;
-              const nr = frameData[ni];
-              const ng = frameData[ni + 1];
-              const nb = frameData[ni + 2];
-              const lumN = 0.299 * nr + 0.587 * ng + 0.114 * nb;
-              localDiff += Math.abs(luminance - lumN);
-              localCount++;
-            }
-          }
-          if (localCount > 0) {
-            totalGradient += localDiff / localCount;
-            sampleCount++;
-          }
-        }
-      }
-    }
-
-    // Тіні
-    const hasDarkness = totalPixels > 0 && (darkPixels / totalPixels) > DARK_RATIO_THRESHOLD;
-    // Шум
-    const hasNoise = sampleCount >= 10 && (totalGradient / sampleCount) > NOISE_GRADIENT_THRESHOLD;
-
-    return hasDarkness || hasNoise;
+    // Exposure (mean luminance + dark-pixel ratio) and grain (mean local
+    // luminance gradient across the face grid) — see `videoQuality.js`.
+    return analyzeVideoQuality({ frameData, maskData, width: sw, height: sh }).poorLighting;
   }
 
   function onResults(results) {
@@ -1318,12 +1266,13 @@ function App({
     canvasCtx.clearRect(0, 0, width, height);
     canvasCtx.drawImage(videoRef.current, 0, 0, width, height);
 
+    let smoothedLandmarks = null;
     if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
       const rawLandmarks = results.multiFaceLandmarks[0];
       // ── Завжди оновлюємо лендмарки (для detectVideoQuality) ──
       detectAndResetOnJump(rawLandmarks);
-      const smoothed = smoothLandmarks(rawLandmarks);
-      latestLandmarksRef.current = smoothed;
+      smoothedLandmarks = smoothLandmarks(rawLandmarks);
+      latestLandmarksRef.current = smoothedLandmarks;
 
       // ── Multi-angle skin scan: feed raw landmarks; pixels are read lazily
       //    inside the session only on frames that pass pose checks ──
@@ -1341,11 +1290,6 @@ function App({
           console.warn('Skin scan frame error:', error);
         }
       }
-
-      // ── Малюємо макіяж тільки якщо достатньо світла ──
-      if (!lowLightWarningRef.current) {
-        drawMakeup(canvasCtx, smoothed, state, width, height);
-      }
     } else {
       // ── Обличчя пропало з кадру — скидаємо лендмарки та згладжування,
       // щоб не малювати старий макіяж на чистому відео ──
@@ -1356,22 +1300,38 @@ function App({
       if (scanSession && scanSession.isActive()) scanSession.noteNoFace();
     }
 
-    // ── Перевіряємо якість кожні 15 кадрів ──
+    // ── Перевіряємо якість відео ДО малювання: кожні N кадрів, а також на
+    //    першому кадрі з обличчям. Гістерезис не дає шару макіяжу знову
+    //    з'явитися через один-два випадково чисті кадри при поганому світлі. ──
     frameCounterRef.current++;
-    if (frameCounterRef.current % 15 === 0 && latestLandmarksRef.current && videoRef.current) {
-      const isBadQuality = detectVideoQuality(videoRef.current, latestLandmarksRef.current, width, height);
-      lowLightWarningRef.current = isBadQuality;
-      setLowLightWarning(isBadQuality);
-    } else if (frameCounterRef.current % 15 === 0 && videoRef.current && !latestLandmarksRef.current) {
-      // Обличчя немає — скидаємо попередження (не може бути поганого світла без обличчя)
-      lowLightWarningRef.current = false;
-      setLowLightWarning(false);
+    const shouldCheckQuality =
+      frameCounterRef.current === 1 || frameCounterRef.current % QUALITY_CHECK_INTERVAL_FRAMES === 0;
+    if (shouldCheckQuality && videoRef.current) {
+      if (smoothedLandmarks) {
+        const isBadQuality = detectVideoQuality(videoRef.current, smoothedLandmarks, width, height);
+        const warning = lightingGuardRef.current.update(isBadQuality);
+        if (warning !== lowLightWarningRef.current) {
+          lowLightWarningRef.current = warning;
+          setLowLightWarning(warning);
+        }
+      } else {
+        // Обличчя немає — скидаємо попередження (не може бути поганого світла без обличчя)
+        const warning = lightingGuardRef.current.reset();
+        if (warning !== lowLightWarningRef.current) {
+          lowLightWarningRef.current = false;
+          setLowLightWarning(false);
+        }
+      }
+    }
+
+    // ── Малюємо макіяж тільки якщо достатньо світла ──
+    if (smoothedLandmarks && !lowLightWarningRef.current) {
+      drawMakeup(canvasCtx, smoothedLandmarks, state, width, height);
     }
 
     // ── Skin smoothing тільки при хорошому освітленні та якщо є обличчя ──
-    const lm = latestLandmarksRef.current;
-    if (state.skinSmooth && lm && state.skinSmoothStrength > 0 && !lowLightWarningRef.current) {
-      applySkinSmoothing(canvasCtx, lm, width, height, state.skinSmoothStrength);
+    if (state.skinSmooth && smoothedLandmarks && state.skinSmoothStrength > 0 && !lowLightWarningRef.current) {
+      applySkinSmoothing(canvasCtx, smoothedLandmarks, width, height, state.skinSmoothStrength);
     }
     canvasCtx.restore();
   }
@@ -2573,7 +2533,7 @@ function App({
 
           {/* Low-light warning — hidden while the scan overlay shows its own hint */}
           {lowLightWarning && !scanActive && (
-            <div className="shadow-warning shadow-warning-overlay"><span>⚠</span> Poor lighting — add more light for accurate shade matching</div>
+            <div className="shadow-warning shadow-warning-overlay" role="status" aria-live="polite"><span>⚠</span> {LOW_LIGHT_WARNING_TEXT}</div>
           )}
 
           {!isSingleProductView && !toneGatePending && !scanActive && (
@@ -2660,8 +2620,8 @@ function App({
 
           {/* Low-light warning — hidden while the scan overlay shows its own hint */}
           {lowLightWarning && !scanActive && (
-            <div className="desktop-shadow-warning">
-              <span>⚠️</span> Poor lighting — add more light for accurate shade matching
+            <div className="desktop-shadow-warning" role="status" aria-live="polite">
+              <span>⚠️</span> {LOW_LIGHT_WARNING_TEXT}
             </div>
           )}
 
