@@ -182,8 +182,10 @@ The **Auto Match** button and the `skin-scan-first` gate share one scan engine (
   left/right”) sit in floating pills at the bottom edge (no Cancel button — hosts stop a scan via
   `resetSkinScan()` / a fresh `startSkinScan()`). Lighting hints — the
   scan warning (`Uneven light…` / `Bright glare…`) and the low-light warning (`Poor lighting…`) — sit in the
-  **top-right corner of the widget** (just below the host's status row, max ~230 px wide) so they never cover
-  the scan oval / ring or the embedding page's layout around the mirror window.
+  **top-right corner of the widget, on the same row and in the same style as a host status pill**: `top: 12px;
+  right: 12px; max-width ~210px`, `rgba(13,13,13,0.8)` background, white 11px/14px label text, 2px radius,
+  `4px 12px` padding (no orange/pink chip, no backdrop blur) — so they never cover the scan oval / ring or the
+  embedding page's layout around the mirror window.
 - **Reported result** — the detected colour + colourimetry (`lab`, `ita`, `tone`, `undertone`,
   `undertoneType`, `undertoneLabel`, plus the computed `recommendations` object) is returned in the scan
   result / state snapshot for hosts; the in-widget completion feedback stays the existing minimal

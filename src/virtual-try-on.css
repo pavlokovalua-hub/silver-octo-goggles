@@ -700,20 +700,37 @@ virtual-try-on.vto-mobile .desktop-layout {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Mobile lighting warning — top-right corner of the widget (below the host's
-   status pill row so the two never overlap, whatever the frame width). */
+/* Lighting warnings sit in the widget's top-right corner, on the same row and
+   in the same style as the host's status pill (scrim/80 background, white
+   label-sm text, 2px radius, 4px/12px padding). */
 .shadow-warning-overlay {
   position: absolute;
-  top: 44px;
+  top: 12px;
   right: 12px;
   left: auto;
   bottom: auto;
-  max-width: min(66%, 230px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(46%, 210px);
   z-index: 15;
-  gap: 6px;
-  font-size: 11px;
-  padding: 6px 10px;
   margin: 0;
+  padding: 4px 12px;
+  background: rgba(13, 13, 13, 0.8);
+  border: none;
+  border-radius: 2px;
+  color: #fff;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  text-align: left;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.shadow-warning-overlay span {
+  font-size: 11px;
+  line-height: 14px;
 }
 
 /* ===== AUTO-MATCH NOTIFICATION ===== */
@@ -1081,13 +1098,25 @@ virtual-try-on.vto-mobile .desktop-layout {
    scan oval / ring or the host's mockup around the mirror window. */
 .skin-scan-light-hint--corner {
   position: absolute;
-  top: 44px;
+  top: 12px;
   right: 12px;
   left: auto;
   bottom: auto;
-  max-width: min(66%, 230px);
+  max-width: min(46%, 210px);
   z-index: 3;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 2px;
+  background: rgba(13, 13, 13, 0.8);
+  color: #fff;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
   text-align: left;
+  text-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: scanHintFade 0.25s ease;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1468,23 +1497,26 @@ virtual-try-on.vto-mobile .auto-match-notification {
 /* Shadow warning on desktop */
 .desktop-shadow-warning {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 12px;
+  right: 12px;
   left: auto;
   z-index: 15;
   display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: min(58%, 320px);
-  padding: 6px 12px;
-  background: rgba(255, 165, 0, 0.2);
-  border: 1px solid rgba(255, 165, 0, 0.5);
-  border-radius: 12px;
-  font-size: 12px;
-  line-height: 1.35;
-  color: #ffcc80;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  gap: 4px;
+  max-width: min(46%, 230px);
+  padding: 4px 12px;
+  background: rgba(13, 13, 13, 0.8);
+  border: none;
+  border-radius: 2px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  color: #fff;
+  text-align: left;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: shadowFadeInCorner 0.3s ease;
 }
 
