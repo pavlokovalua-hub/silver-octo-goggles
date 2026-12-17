@@ -43,8 +43,8 @@ export const SCAN_PHASES = ['center', 'left', 'right'];
 export const PHASE_COPY = {
   idle: { title: 'Skin tone scan', prompt: 'Start the 3-angle scan: center, left, right.' },
   center: { title: 'Facing forward', prompt: 'Look straight ahead' },
-  left: { title: 'Turn left', prompt: 'Turn slightly to your left' },
-  right: { title: 'Turn right', prompt: 'Turn slightly to your right' },
+  left: { title: 'Turn left', prompt: 'Turn slightly to the left' },
+  right: { title: 'Turn right', prompt: 'Turn slightly to the right' },
   completed: { title: 'Scan complete', prompt: 'Your skin tone is ready.' },
 };
 
@@ -142,10 +142,10 @@ export function isYawInPhase(phase, yaw) {
 function promptWhenOutOfRange(phase, yaw) {
   if (phase === 'center') return 'Look straight ahead';
   if (phase === 'left') {
-    return yaw > TURN_YAW_MAX ? 'Ease back slightly to your left' : 'Turn slightly to your left';
+    return yaw > TURN_YAW_MAX ? 'Ease back slightly to the left' : 'Turn slightly to the left';
   }
   if (phase === 'right') {
-    return yaw < -TURN_YAW_MAX ? 'Ease back slightly to your right' : 'Turn slightly to your right';
+    return yaw < -TURN_YAW_MAX ? 'Ease back slightly to the right' : 'Turn slightly to the right';
   }
   return null;
 }
