@@ -6,18 +6,22 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
 concurrency:
   group: "pages"
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  # 1) Build the widget and upload the Pages artifact.
+  #    Kept in its own job so deploy-pages runs later, after the artifact
+  #    listing has propagated. GitHub's artifact listing is eventually
+  #    consistent: running deploy-pages in the same job immediately after
+  #    upload-pages-artifact can intermittently fail with
+  #    "No artifacts named github-pages were found for this workflow run".
+  build:
     runs-on: ubuntu-latest
     steps:
       # Node 24–based releases (the v3/v4 Pages actions target Node 20 and fail to
@@ -36,11 +40,36 @@ jobs:
           cp example-integration.html dist/index.html
           sed -i 's|src="dist/virtual-try-on.js"|src="virtual-try-on.js"|g' dist/index.html
 
-      - name: Upload artifact
+      - name: Upload Pages artifact
+        id: upload
         uses: actions/upload-pages-artifact@v5
         with:
           path: './dist'
 
+  # 2) Deploy the uploaded artifact from a separate job.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+    steps:
+      # Small safety buffer in case the artifact listing is still catching up.
+      - name: Wait for the Pages artifact to propagate
+        run: sleep 10
+
+      # If deploy-pages still misses the artifact, wait for the listing and retry
+      # once instead of failing the deployment.
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait before retrying the Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v5
