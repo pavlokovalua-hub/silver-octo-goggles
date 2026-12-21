@@ -129,13 +129,15 @@ export const VIDEO_QUALITY = Object.freeze({
   /** Grid step (px) of the grain sampler. */
   blockSize: 4,
   /** Pixels darker than this count as underexposed. */
-  darkPixelLuminance: 140,
-  /** Share of underexposed face pixels that marks the feed as too dark. */
-  darkPixelRatio: 0.40,
-  /** Mean face luminance below this marks the feed as too dark. */
-  meanLuminanceMin: 150,
-  /** Mean local luminance gradient above this marks the feed as too grainy. */
-  noiseGradientMax: 20,
+  darkPixelLuminance: 125,
+  /** A dark face is only reported when both the mean and a substantial share
+   * of the pixels indicate low exposure. */
+  darkPixelRatio: 0.55,
+  /** Mean face luminance below this participates in darkness detection. */
+  meanLuminanceMin: 120,
+  /** Mean local luminance gradient above this marks the feed as too grainy.
+   * Mobile cameras commonly have more local texture than desktop feeds. */
+  noiseGradientMax: 32,
   /** Minimum number of grid samples needed before the grain check participates. */
   minNoiseSamples: 25,
 });

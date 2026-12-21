@@ -60,19 +60,19 @@ check('quality: a dark face feed is rejected by mean luminance / dark ratio', ()
 });
 
 check('quality: a dim but not black face feed still trips the exposure floor', () => {
-  // Just below the mean-luminance floor → still underexposed.
+  // A single threshold must not decide exposure. The dark ratio is the
+  // second, independent piece of evidence.
   const dim = analyzeVideoQuality(makeFrame(VIDEO_QUALITY.meanLuminanceMin - 10));
-  assert.equal(dim.hasDarkness, true, 'mean just below meanLuminanceMin must warn');
-  // Comfortably above the floor (and above darkPixelLuminance) → clean exposure.
-  const bright = analyzeVideoQuality(makeFrame(VIDEO_QUALITY.darkPixelLuminance + 30));
-  assert.equal(bright.hasDarkness, false);
+  assert.equal(dim.hasDarkness, true);
+  const moderatelyDim = analyzeVideoQuality(makeFrame(VIDEO_QUALITY.darkPixelLuminance + 15));
+  assert.equal(moderatelyDim.hasDarkness, false);
 });
 
 check('quality: grainy (high-ISO) feed is detected by the face-grid gradient', () => {
   const clean = analyzeVideoQuality(makeFrame(180, 1));
   // Jitter large enough that the mean gradient clears `noiseGradientMax`
   // while the base luminance stays above the exposure floor.
-  const grainy = analyzeVideoQuality(makeFrame(180, 30));
+  const grainy = analyzeVideoQuality(makeFrame(180, 50));
   assert.ok(grainy.sampleCount >= VIDEO_QUALITY.minNoiseSamples, `samples ${grainy.sampleCount}`);
   assert.ok(grainy.meanGradient > clean.meanGradient);
   assert.ok(grainy.meanGradient > VIDEO_QUALITY.noiseGradientMax);

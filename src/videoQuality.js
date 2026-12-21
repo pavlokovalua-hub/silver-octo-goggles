@@ -109,7 +109,13 @@ export function analyzeVideoQuality({
   const meanLuminance = lumSum / totalPixels;
   const darkRatio = darkPixels / totalPixels;
   const meanGradient = sampleCount > 0 ? gradientSum / sampleCount : 0;
-  const hasDarkness = darkRatio > darkPixelRatio || meanLuminance < meanLuminanceMin;
+  // Requiring corroborating evidence prevents a normal face, a slightly dark
+  // skin tone, or a few shadow pixels from triggering the low-light warning.
+  // This is deliberately permissive; only a strongly and consistently
+  // underexposed feed is rejected.
+  const hasDarkness =
+    (meanLuminance < meanLuminanceMin && darkRatio > darkPixelRatio)
+    || (darkRatio > 0.70);
   const hasNoise = sampleCount >= minNoiseSamples && meanGradient > noiseGradientMax;
   const poorLighting = hasDarkness || hasNoise;
 
