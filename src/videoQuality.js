@@ -27,6 +27,7 @@ export { GOOD_CHECKS_TO_CLEAR, QUALITY_CHECK_INTERVAL_FRAMES, VIDEO_QUALITY };
 const EMPTY_METRICS = {
   totalPixels: 0,
   meanLuminance: 0,
+  medianLuminance: 0,
   darkRatio: 0,
   meanGradient: 0,
   sampleCount: 0,
@@ -68,8 +69,7 @@ export function analyzeVideoQuality({
   let totalPixels = 0;
   let darkPixels = 0;
   let lumSum = 0;
-  let gradientSum = 0;
-  let sampleCount = 0;
+  const luminances = [];
 
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
@@ -81,26 +81,7 @@ export function analyzeVideoQuality({
       lumSum += luminance;
       if (luminance < darkPixelLuminance) darkPixels += 1;
 
-      // Coarse grid across the face: mean absolute luminance difference to the
-      // 8 masked neighbours (grain / high-ISO noise).
-      if (x % blockSize !== 0 || y % blockSize !== 0) continue;
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) continue;
-
-      let localDiff = 0;
-      let localCount = 0;
-      for (let dy = -1; dy <= 1; dy += 1) {
-        for (let dx = -1; dx <= 1; dx += 1) {
-          if (dy === 0 && dx === 0) continue;
-          const ni = (y + dy) * width + (x + dx);
-          if (maskData[ni * 4 + 3] <= 128) continue;
-          localDiff += Math.abs(luminance - lums[ni]);
-          localCount += 1;
-        }
-      }
-      if (localCount > 0) {
-        gradientSum += localDiff / localCount;
-        sampleCount += 1;
-      }
+      luminances.push(luminance);
     }
   }
 
@@ -108,23 +89,31 @@ export function analyzeVideoQuality({
 
   const meanLuminance = lumSum / totalPixels;
   const darkRatio = darkPixels / totalPixels;
-  const meanGradient = sampleCount > 0 ? gradientSum / sampleCount : 0;
-  // Requiring corroborating evidence prevents a normal face, a slightly dark
-  // skin tone, or a few shadow pixels from triggering the low-light warning.
-  // This is deliberately permissive; only a strongly and consistently
-  // underexposed feed is rejected.
-  const hasDarkness =
-    (meanLuminance < meanLuminanceMin && darkRatio > darkPixelRatio)
-    || (darkRatio > 0.70);
-  const hasNoise = sampleCount >= minNoiseSamples && meanGradient > noiseGradientMax;
-  const poorLighting = hasDarkness || hasNoise;
+  luminances.sort((a, b) => a - b);
+  const medianLuminance =
+    luminances.length % 2 === 0
+      ? (luminances[luminances.length / 2 - 1] + luminances[luminances.length / 2]) / 2
+      : luminances[Math.floor(luminances.length / 2)];
+
+  // Grain and compression texture are camera-dependent and must not trigger
+  // a low-light warning. Warn only when the whole face exposure is genuinely
+  // low, using both mean and median so local shadows are ignored.
+  const consistentlyDark =
+    meanLuminance < meanLuminanceMin
+    && medianLuminance < meanLuminanceMin
+    && darkRatio > darkPixelRatio;
+  const extremelyDark = meanLuminance < 95 && medianLuminance < 105 && darkRatio > 0.70;
+  const hasDarkness = consistentlyDark || extremelyDark;
+  const hasNoise = false;
+  const poorLighting = hasDarkness;
 
   return {
     totalPixels,
     meanLuminance: Math.round(meanLuminance * 10) / 10,
+    medianLuminance: Math.round(medianLuminance * 10) / 10,
     darkRatio: Math.round(darkRatio * 1000) / 1000,
-    meanGradient: Math.round(meanGradient * 10) / 10,
-    sampleCount,
+    meanGradient: 0,
+    sampleCount: 0,
     hasDarkness,
     hasNoise,
     poorLighting,

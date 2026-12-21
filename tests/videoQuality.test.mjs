@@ -68,16 +68,11 @@ check('quality: a dim but not black face feed still trips the exposure floor', (
   assert.equal(moderatelyDim.hasDarkness, false);
 });
 
-check('quality: grainy (high-ISO) feed is detected by the face-grid gradient', () => {
+check('quality: grainy texture is not classified as insufficient light', () => {
   const clean = analyzeVideoQuality(makeFrame(180, 1));
-  // Jitter large enough that the mean gradient clears `noiseGradientMax`
-  // while the base luminance stays above the exposure floor.
   const grainy = analyzeVideoQuality(makeFrame(180, 50));
-  assert.ok(grainy.sampleCount >= VIDEO_QUALITY.minNoiseSamples, `samples ${grainy.sampleCount}`);
-  assert.ok(grainy.meanGradient > clean.meanGradient);
-  assert.ok(grainy.meanGradient > VIDEO_QUALITY.noiseGradientMax);
-  assert.equal(grainy.hasNoise, true);
-  assert.equal(grainy.poorLighting, true);
+  assert.equal(grainy.hasNoise, false);
+  assert.equal(grainy.poorLighting, false);
   assert.equal(clean.hasNoise, false);
   assert.equal(clean.poorLighting, false);
 });
