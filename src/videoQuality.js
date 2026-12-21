@@ -20,15 +20,15 @@ export const VIDEO_QUALITY = {
   /** Grid step (px) of the grain sampler. */
   blockSize: 4,
   /** Pixels darker than this count as underexposed. */
-  darkPixelLuminance: 120,
+  darkPixelLuminance: 140,
   /** Share of underexposed face pixels that marks the feed as too dark. */
-  darkPixelRatio: 0.28,
+  darkPixelRatio: 0.40,
   /** Mean face luminance below this marks the feed as too dark. */
-  meanLuminanceMin: 125,
+  meanLuminanceMin: 150,
   /** Mean local luminance gradient above this marks the feed as too grainy. */
-  noiseGradientMax: 6.5,
+  noiseGradientMax: 20,
   /** Minimum number of grid samples needed before the grain check participates. */
-  minNoiseSamples: 20,
+  minNoiseSamples: 25,
 };
 
 /** Consecutive clean checks required before the lighting warning clears. */

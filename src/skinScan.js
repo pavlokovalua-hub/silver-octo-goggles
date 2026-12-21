@@ -456,7 +456,7 @@ export function evaluateIllumination(regions = {}) {
 
   const regionOverexposed = (r) =>
     (r.overexposedRatio ?? 0) > 0.3 || (r.saturationRatio ?? 0) > 0.2;
-  const overexposed = valid.some((v) => regionOverexposed(v.region)) || maxL > 92;
+  const overexposed = valid.some((v) => regionOverexposed(v.region)) || maxL > 98;
   const skewed = valid.length >= 2 && spread > 12;
 
   // Reference for region weights = the brightest **clean** region (exclude
