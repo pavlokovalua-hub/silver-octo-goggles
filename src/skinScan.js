@@ -5,6 +5,51 @@
 // ═══════════════════════════════════════════════════════════════════════
 import { rgbToHex } from './foundationMath.js';
 import { analyzeSkinLab, chromaC, hueAngleDeg, labToRgb, rgbToLab } from './skinColorimetry.js';
+import {
+  CENTER_YAW_THRESHOLD,
+  FACE_SCALE_JUMP_THRESHOLD,
+  GUIDE_CENTER_DEADBAND,
+  GUIDE_SIZE_DEADBAND,
+  GUIDE_SMOOTH_ALPHA,
+  HEAD_DIRECTION_ENTER,
+  HEAD_DIRECTION_EXIT,
+  ILLUMINATION,
+  ILLUMINATION_WARNINGS,
+  PHASE_COPY,
+  POSE_STABILITY_FRAMES,
+  ROI_SAMPLE,
+  SCAN_PHASES,
+  SCAN_SAMPLES_PER_PHASE,
+  SCAN_SAMPLE_INTERVAL_MS,
+  TURN_YAW_MAX,
+  TURN_YAW_MIN,
+  YAW_JUMP_THRESHOLD,
+  YAW_STABILITY_DELTA,
+} from './skinScanConfig.js';
+
+// All tuning constants live in `skinScanConfig.js`; re-exported here so every
+// existing import path (`from './skinScan.js'`) keeps working.
+export {
+  CENTER_YAW_THRESHOLD,
+  FACE_SCALE_JUMP_THRESHOLD,
+  GUIDE_CENTER_DEADBAND,
+  GUIDE_SIZE_DEADBAND,
+  GUIDE_SMOOTH_ALPHA,
+  HEAD_DIRECTION_ENTER,
+  HEAD_DIRECTION_EXIT,
+  ILLUMINATION,
+  ILLUMINATION_WARNINGS,
+  PHASE_COPY,
+  POSE_STABILITY_FRAMES,
+  ROI_SAMPLE,
+  SCAN_PHASES,
+  SCAN_SAMPLES_PER_PHASE,
+  SCAN_SAMPLE_INTERVAL_MS,
+  TURN_YAW_MAX,
+  TURN_YAW_MIN,
+  YAW_JUMP_THRESHOLD,
+  YAW_STABILITY_DELTA,
+};
 
 // ── FaceMesh landmarks (same sampling groups the widget always used) ─────
 export const SKIN_CHEEK_LEFT = [50, 205, 213, 216, 217, 49, 206, 207, 208, 209];
@@ -18,45 +63,6 @@ export const FACE_BOUNDARY_LEFT = 234;
 export const FACE_BOUNDARY_RIGHT = 454;
 export const EYE_OUTER_LEFT = 33;
 export const EYE_OUTER_RIGHT = 263;
-
-// ── Scan tuning constants ────────────────────────────────────────────────
-/** |yaw| below this counts as facing the camera (center phase). */
-export const CENTER_YAW_THRESHOLD = 0.12;
-/** Physical yaw must reach this to count as a turn (left / right phase). */
-export const TURN_YAW_MIN = 0.18;
-/** Turns beyond this are too extreme (far cheek occluded) — keep waiting. */
-export const TURN_YAW_MAX = 0.68;
-/** Consecutive frames must stay within this yaw delta before sampling. */
-export const YAW_STABILITY_DELTA = 0.05;
-/** A single-frame jump above this is a jerk — rejected, never buffered. */
-export const YAW_JUMP_THRESHOLD = 0.28;
-/** Face-width change above this (fraction) = leaning in/out — rejected. */
-export const FACE_SCALE_JUMP_THRESHOLD = 0.28;
-/** Stable frames required before a sample is accepted. */
-export const POSE_STABILITY_FRAMES = 2;
-/** Minimum delay between buffered samples (≈ 14 samples/s at 60 Hz). */
-export const SCAN_SAMPLE_INTERVAL_MS = 70;
-/** Valid frames buffered per phase (15–25 recommended). */
-export const SCAN_SAMPLES_PER_PHASE = 18;
-export const SCAN_PHASES = ['center', 'left', 'right'];
-
-export const PHASE_COPY = {
-  idle: { title: 'Skin tone scan', prompt: 'Start the 3-angle scan: center, left, right.' },
-  center: { title: 'Facing forward', prompt: 'Look straight ahead' },
-  left: { title: 'Turn left', prompt: 'Turn slightly to the left' },
-  right: { title: 'Turn right', prompt: 'Turn slightly to the right' },
-  completed: { title: 'Scan complete', prompt: 'Your skin tone is ready.' },
-};
-
-/** |yaw| at which the direction indicator switches to left / right. */
-export const HEAD_DIRECTION_ENTER = 0.15;
-/** |yaw| below which it returns to center (hysteresis band prevents flicker). */
-export const HEAD_DIRECTION_EXIT = 0.09;
-/** Scan-frame deadbands: ignore small drifts, resize/recentre only on real changes. */
-export const GUIDE_SIZE_DEADBAND = 0.06;
-export const GUIDE_CENTER_DEADBAND = 0.015;
-/** Per-frame EMA factor for the smooth follow (≈ 1 s settle at 30 fps). */
-export const GUIDE_SMOOTH_ALPHA = 0.035;
 
 export const IDLE_SCAN_STATE = {
   phase: 'idle',
@@ -302,14 +308,14 @@ export function quantile(sorted, p) {
 export function sampleRegionColor(pixels, width, height, rect, options = {}) {
   if (!pixels || !rect) return null;
   const {
-    minLuminance = 30,
-    maxLuminance = 235,
-    anchorPercentile = 0.6,
-    bandLow = 0.82,
-    bandHigh = 1.24,
-    minPixels = 24,
-    saturatedChannel = 250,
-    minAlpha = 128,
+    minLuminance = ROI_SAMPLE.minLuminance,
+    maxLuminance = ROI_SAMPLE.maxLuminance,
+    anchorPercentile = ROI_SAMPLE.anchorPercentile,
+    bandLow = ROI_SAMPLE.bandLow,
+    bandHigh = ROI_SAMPLE.bandHigh,
+    minPixels = ROI_SAMPLE.minPixels,
+    saturatedChannel = ROI_SAMPLE.saturatedChannel,
+    minAlpha = ROI_SAMPLE.minAlpha,
   } = options;
 
   const x0 = Math.max(0, Math.round(rect.x));
@@ -422,11 +428,14 @@ export function sampleRegionColor(pixels, width, height, rect, options = {}) {
  * weights: clean, well-exposed, well-covered regions carry more weight than
  * shadowed, clipped or wildly off-level ones.
  *
- * `spread` = max L* − min L* across the usable regions. A spread above 12 L*
- * flags uneven / side lighting; clipped pixels (>30% highlight rejection or
- * >20% saturated channels, or a region brighter than L* 92) flag overexposure.
+ * All thresholds come from `ILLUMINATION` in `skinScanConfig.js`:
+ * `spread` = max L* − min L* across the usable regions; a spread above
+ * `maxSpreadL` flags uneven / side lighting; clipped pixels (above
+ * `overexposedRatio` highlight rejection or `saturationRatio` saturated
+ * channels, or a region brighter than `maxBrightnessL`) flag overexposure.
  */
 export function evaluateIllumination(regions = {}) {
+  const cfg = ILLUMINATION;
   const names = ['forehead', 'leftCheek', 'rightCheek'];
   const valid = [];
   const ls = [];
@@ -445,7 +454,7 @@ export function evaluateIllumination(regions = {}) {
       skewed: false,
       overexposed: false,
       spread: 0,
-      warning: 'No usable skin — look straight in even light',
+      warning: ILLUMINATION_WARNINGS.noUsableSkin,
       weights: zeroWeights,
     };
   }
@@ -455,16 +464,17 @@ export function evaluateIllumination(regions = {}) {
   const spread = maxL - minL;
 
   const regionOverexposed = (r) =>
-    (r.overexposedRatio ?? 0) > 0.3 || (r.saturationRatio ?? 0) > 0.2;
-  const overexposed = valid.some((v) => regionOverexposed(v.region)) || maxL > 98;
-  const skewed = valid.length >= 2 && spread > 12;
+    (r.overexposedRatio ?? 0) > cfg.overexposedRatio ||
+    (r.saturationRatio ?? 0) > cfg.saturationRatio;
+  const overexposed = valid.some((v) => regionOverexposed(v.region)) || maxL > cfg.maxBrightnessL;
+  const skewed = valid.length >= cfg.minRegionsForSkew && spread > cfg.maxSpreadL;
 
   // Reference for region weights = the brightest **clean** region (exclude
   // clipped/glare regions and very bright outliers). Compared with the old
   // median reference this cannot down-weight the well-lit side when two of
   // three regions sit in shadow (which used to bias the mixed colour darker).
   const cleanLs = valid
-    .filter((v) => !regionOverexposed(v.region) && v.L <= 92)
+    .filter((v) => !regionOverexposed(v.region) && v.L <= cfg.cleanLightnessCap)
     .map((v) => v.L);
   const litRefL = cleanLs.length ? Math.max(...cleanLs) : maxL;
 
@@ -472,14 +482,17 @@ export function evaluateIllumination(regions = {}) {
   let weightSum = 0;
   for (const item of valid) {
     const r = item.region;
-    const glare = clamp((r.overexposedRatio ?? 0) * 2.5, 0, 1);
-    const shadow = clamp((r.shadowRatio ?? 0) * 1.5, 0, 1);
+    const glare = clamp((r.overexposedRatio ?? 0) * cfg.glareWeight, 0, 1);
+    const shadow = clamp((r.shadowRatio ?? 0) * cfg.shadowWeight, 0, 1);
     const coverage = clamp(r.coverage ?? 0, 0, 1);
     // Only lightness *below* the best-lit region is penalised (shadow side).
-    const balance = 1 / (1 + Math.max(0, litRefL - item.L) / 12);
+    const balance = 1 / (1 + Math.max(0, litRefL - item.L) / cfg.balanceMarginL);
     const w = Math.max(
-      0.05,
-      (1 - glare * 0.8) * (1 - shadow * 0.7) * (0.4 + 0.6 * coverage) * balance,
+      cfg.minRegionWeight,
+      (1 - glare * cfg.glarePenalty) *
+        (1 - shadow * cfg.shadowPenalty) *
+        (0.4 + 0.6 * coverage) *
+        balance,
     );
     rawWeights[item.name] = w;
     weightSum += w;
@@ -490,19 +503,21 @@ export function evaluateIllumination(regions = {}) {
 
   const coverageAvg = valid.reduce((s, v) => s + (v.region.coverage ?? 0), 0) / valid.length;
   const score = clamp(
-    (1 - clamp(spread / 32, 0, 1)) * (overexposed ? 0.55 : 1) * (0.55 + 0.45 * coverageAvg),
+    (1 - clamp(spread / cfg.scoreSpreadScale, 0, 1)) *
+      (overexposed ? cfg.overexposedScoreFactor : 1) *
+      (cfg.coverageFloor + cfg.coverageGain * coverageAvg),
     0,
     1,
   );
   const warning = overexposed
-    ? 'Bright glare — soften the light'
+    ? ILLUMINATION_WARNINGS.overexposed
     : skewed
-      ? 'Uneven light — face an even light source'
+      ? ILLUMINATION_WARNINGS.skewed
       : null;
 
   return {
     score: round(score, 2),
-    uniform: !warning && score >= 0.5,
+    uniform: !warning && score >= cfg.uniformScoreThreshold,
     skewed,
     overexposed,
     spread: round(spread),

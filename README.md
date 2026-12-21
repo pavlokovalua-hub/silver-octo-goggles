@@ -154,8 +154,9 @@ The **Auto Match** button and the `skin-scan-first` gate share one scan engine (
   absolute luminance is bounded to `[30, 235]`, then the ROI is anchored on its **better-lit skin cluster**
   (60th luminance percentile) and pixels outside `anchor × [0.82, 1.24]` are dropped before averaging R/G/B.
   This rejects one-sided shadows / brows / hair / stubble instead of averaging them in.
-- **Lighting quality & frame weighting** — forehead + both cheeks are compared in L*: a spread > 12 L* flags
-  uneven/side light; clipped highlights (>30% highlight rejection / >20% saturated channels / L* > 92) flag
+- **Lighting quality & frame weighting** — forehead + both cheeks are compared in L*: a spread above the
+  configurable threshold (default 28 L*) flags uneven/side light; clipped highlights (>60% highlight rejection,
+  >40% saturated channels, or L* > 98) flag glare. Values are tuned in `src/skinScanConfig.js`.
   glare. Regions are weighted against the **brightest clean region**, so a shadowed side never outweighs the
   well-lit one. Across frames, samples are weighted by `lighting.score × exposure` where exposure decays
   cubically for frames darker than 95% of the scan's own well-lit L* reference (80th percentile of

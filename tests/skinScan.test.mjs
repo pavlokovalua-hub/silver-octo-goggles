@@ -16,6 +16,7 @@ import {
 } from '../src/skinColorimetry.js';
 import {
   CENTER_YAW_THRESHOLD,
+  ILLUMINATION,
   POSE_STABILITY_FRAMES,
   SCAN_SAMPLE_INTERVAL_MS,
   SCAN_SAMPLES_PER_PHASE,
@@ -303,7 +304,7 @@ check('illumination: skewed side lighting lowers the dark region weight + warns'
 
 check('illumination: overexposure warns and clean lighting is uniform', () => {
   const over = evaluateIllumination({
-    forehead: region({ r: 230, g: 200, b: 180 }, { overexposedRatio: 0.5 }),
+    forehead: region({ r: 230, g: 200, b: 180 }, { overexposedRatio: ILLUMINATION.overexposedRatio + 0.1 }),
     leftCheek: region({ r: 230, g: 200, b: 180 }),
     rightCheek: region({ r: 230, g: 200, b: 180 }),
   });
@@ -575,8 +576,8 @@ check('illumination: the well-lit region keeps its weight when two regions are s
     ...extra,
   });
   const lighting = evaluateIllumination({
-    forehead: regionWith({ r: 140, g: 110, b: 90 }, { shadowRatio: 0.3 }),
-    leftCheek: regionWith({ r: 140, g: 110, b: 90 }, { shadowRatio: 0.3 }),
+    forehead: regionWith({ r: 80, g: 60, b: 50 }, { shadowRatio: 0.3 }),
+    leftCheek: regionWith({ r: 80, g: 60, b: 50 }, { shadowRatio: 0.3 }),
     rightCheek: regionWith({ r: 214, g: 170, b: 140 }),
   });
   assert.equal(lighting.skewed, true);

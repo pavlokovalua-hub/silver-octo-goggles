@@ -15,27 +15,14 @@
  * between noisy checks while the lighting is still poor.
  */
 
-/** Exposure / grain thresholds shared by the widget and its tests. */
-export const VIDEO_QUALITY = {
-  /** Grid step (px) of the grain sampler. */
-  blockSize: 4,
-  /** Pixels darker than this count as underexposed. */
-  darkPixelLuminance: 140,
-  /** Share of underexposed face pixels that marks the feed as too dark. */
-  darkPixelRatio: 0.40,
-  /** Mean face luminance below this marks the feed as too dark. */
-  meanLuminanceMin: 150,
-  /** Mean local luminance gradient above this marks the feed as too grainy. */
-  noiseGradientMax: 20,
-  /** Minimum number of grid samples needed before the grain check participates. */
-  minNoiseSamples: 25,
-};
+// Thresholds live in `skinScanConfig.js`; re-exported here for all callers.
+import {
+  GOOD_CHECKS_TO_CLEAR,
+  QUALITY_CHECK_INTERVAL_FRAMES,
+  VIDEO_QUALITY,
+} from './skinScanConfig.js';
 
-/** Consecutive clean checks required before the lighting warning clears. */
-export const GOOD_CHECKS_TO_CLEAR = 3;
-
-/** How often the video quality is re-checked (in processed frames). */
-export const QUALITY_CHECK_INTERVAL_FRAMES = 10;
+export { GOOD_CHECKS_TO_CLEAR, QUALITY_CHECK_INTERVAL_FRAMES, VIDEO_QUALITY };
 
 const EMPTY_METRICS = {
   totalPixels: 0,
